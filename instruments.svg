@@ -1,0 +1,52 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="420" height="420" viewBox="0 0 420 420" fill="none" stroke="#1C1917" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
+  <!-- acoustic guitar -->
+  <g transform="translate(66 78) rotate(35)">
+    <path d="M-6-14C-22-14-26 4-17 13C-34 22-34 54 0 54S34 22 17 13C26 4 22-14 6-14Z"/>
+    <circle cy="14" r="8"/>
+    <path d="M-5-14V-58H5V-14M-8-58V-72H8V-58ZM-10 36H10M-2-58V36M2-58V36"/>
+  </g>
+  <!-- trumpet -->
+  <g transform="translate(222 52) rotate(-14)">
+    <path d="M-62 0H34C44 0 52-8 62-18V22C52 12 44 8 34 8H-40C-52 8-52 26-40 26H4C16 26 16 8 4 8"/>
+    <path d="M-30 0V-16M-18 0V-16M-6 0V-16M-34-16H-26M-22-16H-14M-10-16H-2M-62-5V5"/>
+  </g>
+  <!-- drum with sticks -->
+  <g transform="translate(352 118)">
+    <ellipse rx="38" ry="12"/>
+    <path d="M-38 0V34C-38 41-21 46 0 46S38 41 38 34V0M-38 4L-19 43L0 12L19 43L38 4M-44-34L-6-6M44-34L6-6"/>
+  </g>
+  <!-- piano keys -->
+  <g transform="translate(120 190) rotate(-8)">
+    <path d="M-50-24H50V28H-50ZM-33-24V28M-17-24V28M0-24V28M17-24V28M33-24V28"/>
+    <path fill="#1C1917" d="M-38-24H-28V4H-38ZM-22-24H-12V4H-22ZM12-24H22V4H12ZM28-24H38V4H28Z"/>
+  </g>
+  <!-- headphones -->
+  <g transform="translate(276 214) rotate(12)">
+    <path d="M-34 12V0C-34-22-19-36 0-36S34-22 34 0V12"/>
+    <rect x="-42" y="8" width="17" height="30" rx="7"/>
+    <rect x="25" y="8" width="17" height="30" rx="7"/>
+  </g>
+  <!-- microphone -->
+  <g transform="translate(58 318) rotate(-28)">
+    <rect x="-15" y="-38" width="30" height="40" rx="15"/>
+    <path d="M-15-24H15M-15-12H15M-8 2L-4 44H4L8 2M0 44C0 58 14 54 22 62"/>
+  </g>
+  <!-- violin -->
+  <g transform="translate(196 340) rotate(24)">
+    <path d="M0-20C-20-20-22 0-12 7C-18 11-18 17-12 21C-28 34-20 56 0 56S28 34 12 21C18 17 18 11 12 7C22 0 20-20 0-20Z"/>
+    <path d="M-3-20V-48M3-20V-48M0 4V44M-8 34H8M-9 8C-5 12-9 18-5 24M9 8C5 12 9 18 5 24"/>
+    <circle cy="-53" r="5"/>
+  </g>
+  <!-- saxophone -->
+  <g transform="translate(338 330)">
+    <path d="M-26-56H-12C-4-56 0-50 0-40V20C0 34 20 34 20 20V6L42-6C40 14 34 52 8 52C-12 52-14 34-14 20V-42L-26-50Z"/>
+    <circle cx="-7" cy="-24" r="3"/><circle cx="-7" cy="-8" r="3"/><circle cx="-7" cy="8" r="3"/>
+  </g>
+  <!-- loose notes -->
+  <g stroke-width="2">
+    <path d="M150 118V92L174 86V112"/><ellipse cx="144" cy="119" rx="7" ry="5"/><ellipse cx="168" cy="113" rx="7" ry="5"/>
+    <path d="M378 232V204C386 210 392 212 392 222"/><ellipse cx="372" cy="233" rx="7" ry="5"/>
+    <path d="M130 272V246C138 252 144 254 144 264"/><ellipse cx="124" cy="273" rx="7" ry="5"/>
+    <path d="M272 398V374L296 368V392"/><ellipse cx="266" cy="399" rx="7" ry="5"/><ellipse cx="290" cy="393" rx="7" ry="5"/>
+  </g>
+</svg>

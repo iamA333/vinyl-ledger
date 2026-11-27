@@ -1,0 +1,518 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>The Vinyl Ledger — A Random Song and Its Story</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Ctext y='14' font-size='15'%3E%E2%99%AA%3C/text%3E%3C/svg%3E">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Merriweather:ital,wght@0,300;0,400;1,300&family=Playfair+Display:wght@700;800&display=swap" rel="stylesheet">
+<style>
+  :root {
+    --paper: #FAF8F5; --ink: #1C1917; --muted: #57534E; --rule: #D6D3CD;
+    --soft-rule: #E7E5E4; --panel: #F3EFEA; --accent: #9A3412;
+    --serif: 'Playfair Display', Georgia, serif;
+    --body: 'Merriweather', Georgia, serif;
+    --sans: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html { background: var(--paper); }
+  body::before { content: ""; position: fixed; inset: 0; z-index: -1; pointer-events: none;
+         background: url("instruments.svg") repeat; background-size: 420px; opacity: .09; }
+  body { color: var(--ink); font-family: var(--body); min-height: 100vh;
+         padding: 32px 16px; -webkit-font-smoothing: antialiased; }
+  ::selection { background: #000; color: #fff; }
+  header, footer { width: 100%; max-width: 1040px; margin: 0 auto; }
+  main { width: 100%; max-width: 1400px; margin: 0 auto; }
+  /* The player sets the row height; the other columns match it and scroll inside. */
+  .stage { display: grid; grid-template-columns: minmax(0, 1fr); gap: 24px; margin-top: 24px; }
+  .player { align-self: start; width: 100%; max-width: 520px; justify-self: center; }
+  .scroller { max-height: 640px; overflow-y: auto; scrollbar-width: thin; scrollbar-color: #A8A29E transparent;
+              border: 1px solid var(--rule); border-radius: 12px; }
+  @media (min-width: 760px) {
+    .stage { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .column { position: relative; min-height: 480px; }
+    .column .scroller { position: absolute; inset: 0; max-height: none; }
+    .albums { grid-column: 1 / -1; height: 640px; }
+  }
+  @media (min-width: 1100px) {
+    .stage { grid-template-columns: minmax(0, 1.05fr) minmax(0, 1.1fr) minmax(0, .95fr); }
+    .albums { grid-column: auto; height: auto; }
+  }
+  .strip { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8px; padding-bottom: 16px;
+           border-bottom: 2px solid var(--ink); font: 400 12px var(--sans); text-transform: uppercase;
+           letter-spacing: .18em; color: var(--muted); }
+  .masthead { text-align: center; padding: 24px 0 16px; border-bottom: 1px solid var(--rule); }
+  h1 { font: 800 clamp(34px, 8vw, 60px)/1.1 var(--serif); letter-spacing: -.02em; color: #111; }
+  .masthead p { font-style: italic; font-size: 15px; color: var(--muted); margin-top: 8px; }
+
+  /* Five-line staff with notes that hop while a song is loading */
+  .staff { position: relative; height: 56px; margin-top: 16px;
+           background: repeating-linear-gradient(var(--rule) 0 1px, transparent 1px 10px) 0 8px / 100% 41px no-repeat; }
+  .clef { position: absolute; left: 4px; top: -4px; font-size: 48px; line-height: 64px; }
+  .note { position: absolute; width: 11px; height: 8px; color: var(--ink); }
+  .note::before { content: ""; position: absolute; inset: 0; border-radius: 50%; background: currentColor; transform: rotate(-18deg); }
+  .note::after { content: ""; position: absolute; right: 0; bottom: 4px; width: 1.5px; height: 26px; background: currentColor; }
+  .updating .note { animation: hop .6s ease-in-out infinite alternate; animation-delay: var(--d); }
+  @keyframes hop { to { margin-top: -9px; color: var(--accent); } }
+
+  main { padding: 24px 0 32px; }
+  button { font: 500 12px var(--sans); color: var(--muted); background: var(--paper); border: 1px solid var(--rule);
+           border-radius: 8px; padding: 7px 12px; cursor: pointer; transition: background-color .15s, border-color .15s, color .15s; }
+  button:hover { color: #111; border-color: #111; }
+  :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .genres { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; }
+  .genres button { border-radius: 999px; }
+  .genres button[aria-pressed="true"] { background: var(--ink); border-color: var(--ink); color: var(--paper); }
+  button.primary { display: block; margin: 16px auto 0; background: var(--ink); border-color: var(--ink); color: var(--paper); font-size: 14px; padding: 12px 24px; }
+  button.primary:hover { background: #332E2A; color: var(--paper); }
+  #status { font: 400 13px var(--sans); color: var(--muted); text-align: center; margin-top: 16px; }
+  #status:empty { display: none; }
+  [hidden] { display: none !important; }
+
+  /* Turntable */
+  /* overflow hidden: the spinning square's corners would otherwise cause sideways scrolling */
+  .deck { position: relative; overflow: hidden; width: min(100%, 520px); margin: 0 auto; padding: 22px;
+          background: var(--panel); border: 1px solid var(--rule); border-radius: 20px; }
+  .record { position: relative; display: block; width: 100%; aspect-ratio: 1; padding: 0; border: 0; border-radius: 50%;
+            box-shadow: 0 10px 28px rgba(28,25,23,.35);
+            background:
+              radial-gradient(circle, transparent 0 33%, rgba(0,0,0,.6) 33.5% 35%, transparent 35.5%),
+              repeating-radial-gradient(circle, #0d0c0b 0 2px, #25221f 3px, #0d0c0b 4px);
+            animation: spin 3.6s linear infinite; animation-play-state: paused; }
+  .record:hover { border: 0; }
+  /* Light catching the grooves; it turns with the disc so the spin is visible. */
+  .record::before { content: ""; position: absolute; inset: 0; border-radius: 50%;
+            background: conic-gradient(transparent 0 35deg, rgba(255,255,255,.16) 60deg, transparent 90deg 215deg, rgba(255,255,255,.11) 240deg, transparent 270deg); }
+  #deck.playing .record { animation-play-state: running; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  .label { position: absolute; inset: 24%; border-radius: 50%; overflow: hidden; background: var(--accent); color: var(--paper);
+           display: flex; align-items: center; justify-content: center; font: 800 48px var(--serif); }
+  .label img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+  .spindle { position: absolute; inset: 48.2%; border-radius: 50%; background: var(--paper); box-shadow: inset 0 1px 3px #000; }
+  /* Tonearm: rests off the record, swings onto it while playing */
+  .arm { position: absolute; top: 26px; right: 24px; width: 8px; height: 52%; border-radius: 4px; pointer-events: none;
+         background: linear-gradient(90deg, #A8A29E, #F5F5F4, #78716C); transform-origin: 50% 8px;
+         transform: rotate(-4deg); transition: transform .7s ease; box-shadow: 2px 4px 8px rgba(0,0,0,.3); }
+  .arm::before { content: ""; position: absolute; top: -6px; left: -9px; width: 26px; height: 26px; border-radius: 50%; background: var(--ink); border: 4px solid #A8A29E; }
+  .arm::after { content: ""; position: absolute; bottom: -14px; left: -4px; width: 16px; height: 28px; border-radius: 3px; background: var(--ink); }
+  #deck.playing .arm { transform: rotate(25deg); }
+  .hint { font: 400 12px var(--sans); color: #6B645F; text-align: center; margin-top: 14px; }
+
+  article { background: rgba(255,255,255,.86); padding: clamp(20px, 3vw, 36px); }
+
+  /* Album sleeve with its record peeking out */
+  #album { background: rgba(243,239,234,.92); padding: 24px 20px; }
+  .sleeve { position: relative; width: 70%; max-width: 250px; aspect-ratio: 1; margin: 4px 0 24px 6%; }
+  .sleeve::before { content: ""; position: absolute; inset: 4%; border-radius: 50%; transform: translateX(26%);
+        transition: transform .5s ease; box-shadow: 0 6px 16px rgba(28,25,23,.35);
+        background: radial-gradient(circle, var(--paper) 0 3%, var(--accent) 3.5% 17%, transparent 17.5%),
+                    repeating-radial-gradient(circle, #0d0c0b 0 2px, #2b2724 3px, #0d0c0b 4px); }
+  .jacket { position: absolute; inset: 0; background: #fff; padding: 7px; transform: rotate(-4deg); transition: transform .5s ease;
+        box-shadow: 0 12px 26px rgba(28,25,23,.32); }
+  .jacket img { display: block; width: 100%; height: 100%; object-fit: cover; }
+  /* A strip of tape holding the sleeve up */
+  .jacket::after { content: ""; position: absolute; top: -9px; left: 34%; width: 32%; height: 20px; transform: rotate(3deg);
+        background: rgba(214,196,160,.75); }
+  .sleeve:hover .jacket { transform: rotate(0); }
+  .sleeve:hover::before { transform: translateX(36%) rotate(40deg); }
+  .album-name { font: 800 22px/1.3 var(--serif); text-align: center; overflow-wrap: break-word; }
+  .album-meta { font: 400 12px/1.6 var(--sans); color: #6B645F; text-align: center; margin: 4px 0 16px; }
+  .album-meta a { color: inherit; }
+  #tracks { list-style: none; }
+  #tracks button { display: flex; align-items: center; gap: 10px; width: 100%; text-align: left; background: transparent;
+        border: 0; border-top: 1px solid var(--rule); border-radius: 0; padding: 10px 6px; color: var(--ink); font-size: 13px; line-height: 1.4; }
+  #tracks button:hover { background: var(--paper); }
+  #tracks button[aria-current="true"] { background: var(--ink); color: var(--paper); border-radius: 6px; }
+  #tracks button:disabled { opacity: .45; cursor: default; }
+  .number { flex: none; width: 22px; color: #8A827C; font-variant-numeric: tabular-nums; }
+  .name { flex: 1; min-width: 0; overflow-wrap: break-word; }
+  .length { flex: none; font-size: 12px; color: #8A827C; font-variant-numeric: tabular-nums; }
+  /* Little equaliser in place of the number while a track plays */
+  #album.playing [aria-current="true"] .number { color: transparent;
+        background: repeating-linear-gradient(90deg, #FDBA74 0 3px, transparent 3px 6px) left bottom / 15px 100% no-repeat;
+        height: 12px; overflow: hidden; animation: bounce .5s ease-in-out infinite alternate; transform-origin: bottom; }
+  @keyframes bounce { from { transform: scaleY(.35); } to { transform: scaleY(1); } }
+  .song { text-align: center; margin-bottom: 14px; }
+  .song h2 { font: 800 clamp(24px, 3vw, 32px)/1.2 var(--serif); overflow-wrap: break-word; }
+  .song p { font-size: 14px; font-style: italic; color: var(--muted); margin-top: 2px; }
+  dl { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px 16px; margin-bottom: 16px; padding: 12px 0;
+       border-top: 1px solid var(--soft-rule); border-bottom: 1px solid var(--soft-rule); }
+  dt { font: 600 10px/1.6 var(--sans); text-transform: uppercase; letter-spacing: .14em; color: var(--muted); }
+  dd { font-size: 12px; line-height: 1.5; overflow-wrap: break-word; }
+  .meta { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 12px; }
+  .kicker { font: 600 11px var(--sans); text-transform: uppercase; letter-spacing: .2em; color: var(--accent); }
+  blockquote { font: 400 16px/1.85 var(--body); overflow-wrap: break-word; }
+  .listen { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; margin-bottom: 14px; }
+  .listen a { display: inline-flex; align-items: center; gap: 7px; font: 500 12px var(--sans); color: var(--ink); text-decoration: none;
+              background: var(--paper); border: 1px solid var(--rule); border-radius: 999px; padding: 6px 14px; }
+  .listen a:hover { border-color: var(--ink); }
+  .listen a::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: var(--dot); }
+  .source { display: block; font: 400 12px/1.6 var(--sans); color: #6B645F; margin-top: 20px; }
+  .source a, footer a { color: inherit; }
+  .fade { transition: opacity .25s, transform .25s; }
+  .updating .fade { opacity: 0; transform: translateY(4px); }
+
+  .controls { display: flex; align-items: center; gap: 12px; max-width: 520px; margin: 16px auto 0; }
+  .controls button { font-size: 14px; padding: 10px 18px; min-width: 96px; }
+  .controls button:disabled { opacity: .45; cursor: default; }
+  .track { flex: 1; height: 4px; border-radius: 4px; background: var(--rule); overflow: hidden; }
+  .track span { display: block; width: 0; height: 100%; background: var(--accent); }
+  #time { font: 400 12px var(--sans); color: var(--muted); font-variant-numeric: tabular-nums; }
+  footer { border-top: 1px solid var(--rule); padding-top: 16px; text-align: center; font: 400 12px/1.7 var(--sans); color: #6B645F; }
+  @media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
+</style>
+</head>
+<body>
+  <header>
+    <div class="strip">
+      <span>For the love of liner notes</span>
+      <span id="date"></span>
+      <span>Side A</span>
+    </div>
+    <div class="masthead">
+      <h1>The Vinyl Ledger</h1>
+      <p>One random song, and the story pressed into it.</p>
+      <div class="staff" id="staff" aria-hidden="true"><span class="clef">&#119070;</span></div>
+    </div>
+  </header>
+
+  <main>
+    <div class="genres" id="genres" role="group" aria-label="Genre"></div>
+    <button type="button" class="primary" id="next">&#9834; Spin a New Song</button>
+    <p id="status" role="status"></p>
+
+    <div class="stage">
+    <div class="player">
+    <div class="deck" id="deck">
+      <button type="button" class="record" id="record" aria-label="Play or pause the song">
+        <span class="label"><span>&#9835;</span><img id="cover" alt="" hidden></span>
+        <span class="spindle"></span>
+      </button>
+      <span class="arm"></span>
+      <p class="hint" id="hint">Finding a record…</p>
+    </div>
+    <div class="controls">
+      <button type="button" id="play" disabled>&#9654; Play</button>
+      <div class="track" aria-hidden="true"><span id="progress"></span></div>
+      <span id="time">0:00</span>
+    </div>
+    <audio id="audio" preload="auto"></audio>
+    </div>
+
+    <div class="column">
+    <article class="scroller fade" id="result" tabindex="0" aria-live="polite" hidden>
+      <div class="song">
+        <h2 id="title"></h2>
+        <p id="artist"></p>
+      </div>
+      <div class="listen">
+        <a id="spotify" style="--dot:#1DB954" target="_blank" rel="noopener noreferrer">Open in Spotify</a>
+        <a id="apple-music" style="--dot:#FA243C" target="_blank" rel="noopener noreferrer">Open in Apple Music</a>
+      </div>
+      <dl id="details"></dl>
+      <div class="meta">
+        <span class="kicker" id="kind"></span>
+        <button type="button" id="another">Another fact</button>
+      </div>
+      <blockquote id="fact"></blockquote>
+      <span class="source"><span id="wiki">Source: <a id="link" target="_blank" rel="noopener noreferrer">Wikipedia</a>, CC BY-SA 4.0.</span><span id="apple" hidden> Preview courtesy of Apple Music.</span></span>
+    </article>
+    </div>
+
+    <div class="column albums">
+    <aside class="scroller fade" id="album" tabindex="0" aria-label="More from this album">
+      <div class="sleeve" id="sleeve" hidden><div class="jacket"><img id="album-cover" alt=""></div></div>
+      <h2 class="album-name" id="album-name"></h2>
+      <p class="album-meta" id="album-meta">Looking for the album…</p>
+      <ol id="tracks"></ol>
+    </aside>
+    </div>
+    </div>
+
+  </main>
+
+  <footer>Facts are picked automatically and can lose context. Cover art belongs to its rights holders.<br>Album details and previews courtesy of Apple Music.</footer>
+
+<script src="songs.js"></script>
+<script>
+const $ = id => document.getElementById(id);
+const make = (tag, props = {}) => Object.assign(document.createElement(tag), props);
+
+/* ---------- Songs ---------- */
+const seen = [];
+let genre = "";
+let song = null;
+let factIndex = 0;
+let latest = 0;
+let viewing = 0;   // newest details requested
+
+async function spin() {
+  const request = ++latest;
+  const name = GENRES[genre]?.[0] ?? "";
+  $("status").textContent = `Digging through the ${name} crates…`.replace("  ", " ");
+  player.pause();
+  document.body.classList.add("updating");
+  try {
+    const found = await randomSong(genre, seen) ?? await randomSong(genre, seen);
+    if (request !== latest) return;
+    if (!found) throw new Error("none");
+    render(found);
+    $("status").textContent = "";
+  } catch (error) {
+    if (request !== latest) return;
+    console.warn(error);
+    $("status").textContent = error.message === "none"
+      ? "No song turned up that time. Spin again."
+      : "Couldn’t reach Wikipedia. Check your connection and try again in a minute.";
+  }
+  document.body.classList.remove("updating");
+}
+
+function render(found) {
+  seen.push(found.id);
+  if (seen.length > 50) seen.shift();
+  viewing++;
+  showSong(found);
+  setLabel(found.cover);
+  cue(found);
+}
+
+// Fills the middle column.
+function showSong(info) {
+  song = info;
+  factIndex = 0;
+  $("title").textContent = song.title;
+  $("artist").textContent = `by ${song.artist}`;
+  // Long genre lists are trimmed; hovering shows them all.
+  const genres = song.genre.split(", ");
+  const details = [
+    ["Album", song.album || "Single"],
+    ["Released", song.released],
+    ["Genre", genres.slice(0, 3).join(", ") + (genres.length > 3 ? ` +${genres.length - 3}` : ""), song.genre],
+    ["Written by", song.writer],
+  ].filter(([, value]) => value);
+  $("details").replaceChildren(...details.map(([term, value, full]) => {
+    const pair = make("div");
+    pair.append(make("dt", { textContent: term }), make("dd", { textContent: value, title: full ?? "" }));
+    return pair;
+  }));
+  $("wiki").hidden = !song.url;
+  if (song.url) $("link").href = song.url;
+  // Search links work without an account key; an exact Apple link replaces the search when known.
+  const terms = `${song.title} ${song.artist.split(/ featuring | feat\.? /i)[0]}`;
+  $("spotify").href = `https://open.spotify.com/search/${encodeURIComponent(terms)}`;
+  $("apple-music").href = song.page || `https://music.apple.com/us/search?term=${encodeURIComponent(terms)}`;
+  $("another").hidden = song.facts.length < 2;
+  showFact();
+  $("result").scrollTop = 0;
+  $("result").hidden = false;
+}
+
+// Details for a track picked from the album: Apple's basics at once, then the Wikipedia story.
+async function showTrack(track, album) {
+  const request = ++viewing;
+  const basics = {
+    title: track.title, artist: track.artist, album: album.name, genre: track.genre,
+    released: track.released ? new Date(track.released).toLocaleDateString("en-US", { dateStyle: "long", timeZone: "UTC" }) : "",
+    writer: "", page: track.page, url: "",
+  };
+  const note = (label, text) => ({ ...basics, facts: [{ label, text }] });
+  showSong(note("Behind the song", "Looking up the story…"));
+  let story = null, failed = false;
+  try {
+    story = await findStory(track);
+  } catch (error) {
+    console.warn(error);
+    failed = true;
+  }
+  if (request !== viewing) return;  // something else was picked meanwhile
+  if (story) showSong({ ...story, page: track.page });
+  else showSong(note("About the track", failed
+    ? "Couldn’t reach Wikipedia for this track’s story. Pick it again in a minute."
+    : "No Wikipedia story turned up for this track. The details here are from Apple Music."));
+}
+
+function showFact() {
+  $("kind").textContent = song.facts[factIndex].label;
+  $("fact").textContent = song.facts[factIndex].text;
+}
+
+[["", "Any genre"], ...Object.entries(GENRES).map(([key, [label]]) => [key, label])].forEach(([key, label]) => {
+  const button = make("button", { type: "button", textContent: label });
+  button.setAttribute("aria-pressed", key === genre);
+  button.addEventListener("click", () => {
+    genre = key;
+    [...$("genres").children].forEach(b => b.setAttribute("aria-pressed", b === button));
+    // Choosing a genre only sets what the next spin will pick; the current song stays on.
+    $("status").textContent = `${label} selected. Press “Spin a New Song” to hear one.`;
+  });
+  $("genres").append(button);
+});
+$("next").addEventListener("click", spin);
+$("another").addEventListener("click", () => { factIndex = (factIndex + 1) % song.facts.length; showFact(); });
+$("record").addEventListener("click", toggle);
+$("play").addEventListener("click", toggle);
+$("cover").addEventListener("error", () => $("cover").hidden = true);
+
+/* ---------- Playback (30-second previews) ---------- */
+const player = $("audio");
+let cued = 0;      // newest song requested, so slow replies are ignored
+let onDeck = null; // id of the track on the turntable
+
+function setReady(ready, hint) {
+  $("play").disabled = !ready;
+  $("hint").textContent = hint;
+}
+
+// Puts a track on the turntable and plays it.
+function putOn(track, cover, hint) {
+  onDeck = track.id;
+  player.src = track.audio;
+  $("progress").style.width = "0";
+  $("time").textContent = "0:00";
+  setLabel(cover);
+  setReady(true, hint);
+  markTrack();
+  // Browsers block sound until you have clicked something on the page.
+  player.play().catch(() => {});
+}
+
+function setLabel(cover) {
+  $("cover").hidden = !cover;
+  if (cover) $("cover").src = cover;
+  else $("cover").removeAttribute("src");
+  $("cover").alt = cover ? "Cover art of the record on the turntable" : "";
+}
+
+function markTrack() {
+  for (const button of $("tracks").querySelectorAll("button")) {
+    button.setAttribute("aria-current", Number(button.dataset.id) === onDeck);
+  }
+}
+
+// Loads the spun song's audio, then the rest of its album.
+async function cue(current) {
+  const request = ++cued;
+  onDeck = null;
+  player.pause();
+  player.removeAttribute("src");
+  player.load();
+  $("progress").style.width = "0";
+  $("time").textContent = "0:00";
+  $("apple").hidden = true;
+  setReady(false, "Finding the audio…");
+  clearAlbum("Looking for the album…");
+
+  let preview = null, failed = false;
+  try {
+    preview = await findPreview(current);
+  } catch (error) {
+    console.warn(error);
+    failed = true;
+  }
+  if (request !== cued) return;  // another song was picked meanwhile
+  if (preview) {
+    current.page = preview.page;
+    if (song === current) $("apple-music").href = preview.page;
+    $("apple").hidden = false;
+    putOn(preview, current.cover, "Apple’s 30-second highlight. Tap the record to play or pause.");
+  } else {
+    setReady(false, failed ? "Couldn’t load the audio. Spin again in a minute." : "No preview available for this song.");
+  }
+
+  try {
+    const album = await findAlbum(current, preview);
+    if (request !== cued) return;
+    if (album) renderAlbum(album, current, preview);
+    else clearAlbum("No album found for this song.");
+  } catch (error) {
+    console.warn(error);
+    if (request === cued) clearAlbum("Couldn’t load the album. Spin again in a minute.");
+  }
+}
+
+function clearAlbum(message) {
+  $("sleeve").hidden = true;
+  $("album-name").textContent = "";
+  $("album-meta").textContent = message;
+  $("tracks").replaceChildren();
+}
+
+function renderAlbum(album, current, preview) {
+  $("sleeve").hidden = !album.cover;
+  if (album.cover) {
+    $("album-cover").src = album.cover;
+    $("album-cover").alt = `Album cover of ${album.name}`;
+  }
+  // With no song preview, the album art is still better than a blank label.
+  if (!current.cover && !onDeck) setLabel(album.cover);
+  $("album-name").textContent = album.name;
+  const count = `${album.tracks.length} track${album.tracks.length === 1 ? "" : "s"}`;
+  const link = make("a", { href: album.page, target: "_blank", rel: "noopener noreferrer", textContent: "Apple Music" });
+  $("album-meta").replaceChildren(`${[album.artist, album.year, count].filter(Boolean).join(" · ")} · `, link);
+  // The preview may come from another edition of this album; line its row up with what's playing.
+  if (preview && !album.tracks.some(t => t.id === preview.id)) {
+    const same = album.tracks.findIndex(t => simplify(t.title) === simplify(preview.title));
+    if (same >= 0) album.tracks[same] = { ...album.tracks[same], id: preview.id, audio: preview.audio };
+  }
+  $("tracks").replaceChildren(...album.tracks.map((track, index) => {
+    const button = make("button", { type: "button", disabled: !track.audio });
+    button.dataset.id = track.id;
+    const seconds = Math.round(track.millis / 1000);
+    button.append(
+      make("span", { className: "number", textContent: index + 1 }),
+      make("span", { className: "name", textContent: track.title }),
+      make("span", { className: "length", textContent: seconds ? `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}` : "" }));
+    button.addEventListener("click", () => {
+      if (onDeck === track.id) return toggle();
+      const featured = track.id === preview?.id;
+      putOn(track, featured ? current.cover || album.cover : album.cover, `On the deck: “${track.title}” (30-second preview)`);
+      if (featured) {
+        viewing++;
+        showSong({ ...current, page: preview.page });
+        $("apple").hidden = false;
+      } else {
+        showTrack(track, album);
+      }
+    });
+    const item = make("li");
+    item.append(button);
+    return item;
+  }));
+  $("album").scrollTop = 0;
+  markTrack();
+}
+
+function toggle() {
+  if ($("play").disabled) return;
+  if (player.paused) player.play().catch(() => setReady(false, "This preview won’t play. Spin another song."));
+  else player.pause();
+}
+
+// The record turns only while sound is actually coming out.
+function reflect(playing) {
+  $("deck").classList.toggle("playing", playing);
+  $("album").classList.toggle("playing", playing);
+  $("play").textContent = playing ? "❚❚ Pause" : "▶ Play";
+}
+player.addEventListener("playing", () => reflect(true));
+["pause", "ended", "waiting", "emptied"].forEach(type => player.addEventListener(type, () => reflect(false)));
+player.addEventListener("timeupdate", () => {
+  $("progress").style.width = `${(player.currentTime / player.duration || 0) * 100}%`;
+  $("time").textContent = `0:${String(Math.floor(player.currentTime)).padStart(2, "0")}`;
+});
+
+/* ---------- Decorative staff ---------- */
+[34, 29, 24, 29, 19, 14, 24, 39].forEach((top, i) => {
+  const note = make("span", { className: "note" });
+  note.style.cssText = `left:${14 + i * 11}%; top:${top}px; --d:${i * 0.08}s`;
+  $("staff").append(note);
+});
+
+$("date").textContent = new Date().toLocaleDateString("en-US", { weekday: "long", year: "numeric", month: "long", day: "numeric" });
+spin();
+</script>
+</body>
+</html>

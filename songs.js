@@ -1,0 +1,276 @@
+// Picks a random well-known song from Wikipedia and reads its article.
+// Runs in the browser: no server, nothing stored. Text is CC BY-SA 4.0.
+
+const API = "https://en.wikipedia.org/w/api.php";
+// Only the best-linked (so, best-known) songs of each genre are picked from.
+const POOL = 400;
+
+// key: [label, article a song should link to, pattern its infobox genre must match]
+const GENRES = {
+  pop: ["Pop", "Pop music", /pop/i],
+  rock: ["Rock", "Rock music", /rock/i],
+  hiphop: ["Hip-hop", "Hip-hop", /hip[ -]?hop|\brap\b/i],
+  rnb: ["R&B", "Rhythm and blues", /r&b|rhythm and blues/i],
+  soul: ["Soul", "Soul music", /soul/i],
+  country: ["Country", "Country music", /country/i],
+  jazz: ["Jazz", "Jazz", /jazz|swing/i],
+  electronic: ["Electronic", "Electronic music", /electro|house|techno|edm|trance|synth/i],
+  metal: ["Metal", "Heavy metal music", /metal/i],
+  folk: ["Folk", "Folk music", /folk/i],
+};
+
+const ORIGIN_HEADING = /background|writing|written|composition|inspiration|origin|conception|creation|development|history/i;
+const OFF_TOPIC_HEADING = /reception|chart|cover|legacy|video|live|usage|media|accolade/i;
+// Phrases that say where a song came from.
+const WHY = /\binspired (by|to write)\b|\b(the )?inspiration (for|behind|came)\b|\bidea for the (song|lyrics?|title)\b|\bcame up with the (idea|title|lyrics?|concept|song)\b|\b(wrote|written|composed|penned)\b[^.]{0,80}?\b(about|after|because|as an? (response|tribute|reaction|way|means)|in response|for (his|her|their) (late )?(wife|husband|partner|girlfriend|boyfriend|son|daughter|mother|father|friend|children|child))\b|\bthe (song|lyrics?) (is|are|was|were) about\b/i;
+// Rumours and music videos are not the writer's reason.
+const NOT_ORIGIN = /\b(video|director|remix|cover version|believed|rumou?red|speculat|denied)/i;
+// Sheet-music details read as noise.
+const TECHNICAL = /\b(key of|[A-G][♯♭#]? (major|minor)|tempo|beats per minute|bpm|time signature|vocal range|sheet music|music sheet|musicnotes|chord progression)\b/i;
+// Case matters here: "Em7" and "Am11" are chords, "am" is a word.
+const CHORD_NAMES = /\b[A-G][♯♭#]?(m|maj|sus)\d+\b|\bDADGBD\b|\bdrop D\b/;
+// Sentences opening like this lean on something said earlier.
+const NEEDS_CONTEXT = /^["“]?(he|she|they|it|its|his|her|their|this|that|these|those|the two|the pair|the duo|the former|the latter|there|here|however|also|then|and|but|so|such|both|another|later|afterwards?|after that|soon|eventually|additionally|furthermore|moreover|in addition|similarly|instead|nevertheless|meanwhile|subsequently|as a result|for example|at the time|during this|following this)\b/i;
+const LIMIT = 600;
+// Keeps initials and titles ("B. B. King", "Mr. Jones") inside their sentence.
+const SENTENCE_END = /(?:(?<=[.!?])|(?<=[.!?]["”]))(?<!\b[A-Z]\.)(?<!\b(?:Mr|Ms|Dr|St|Jr|vs)\.)\s+(?=[A-Z"“])/;
+
+const cache = new Map();
+const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
+
+async function api(params) {
+  const url = `${API}?${new URLSearchParams({ ...params, format: "json", formatversion: 2, origin: "*" })}`;
+  if (cache.has(url)) return cache.get(url);
+  for (let attempt = 0; ; attempt++) {
+    const response = await fetch(url, { headers: { "Api-User-Agent": "vinyl-ledger/1.0 (local hobby app)" } });
+    if (response.status === 429 && attempt < 2) {
+      // Wikipedia asks us to slow down; wait as long as it says.
+      await pause(1000 * Math.min(Number(response.headers.get("Retry-After")) || 5, 15));
+      continue;
+    }
+    if (!response.ok) throw new Error(`Wikipedia answered ${response.status}`);
+    const data = await response.json();
+    if (cache.size > 100) cache.clear();
+    cache.set(url, data);
+    return data;
+  }
+}
+
+const tidy = text => text.replace(/\s+/g, " ").trim();
+
+// Infobox cells list things on separate lines; join them with commas.
+function cellText(cell) {
+  const copy = cell.cloneNode(true);
+  copy.querySelectorAll("br, li").forEach(node => node.before("\u0001"));
+  return copy.textContent.split("\u0001").map(part => tidy(part).replace(/^,|,$/g, "")).filter(Boolean).join(", ");
+}
+
+// A passage reads on its own: no cut-off quotation, quoted lyrics or music-theory detail.
+function readable(text) {
+  const count = mark => text.split(mark).length - 1;
+  return text.length >= 80 && text.length <= LIMIT && !text.includes("/ ") && !TECHNICAL.test(text)
+    && /[.!?]["”']?$/.test(text) && !/^the b-side/i.test(text) && !CHORD_NAMES.test(text)
+    && count('"') % 2 === 0 && count("“") === count("”") && count("(") === count(")");
+}
+
+// The sentences leading up to sentence `end`, starting as early in the paragraph as fits,
+// so names are introduced before "he" or "it" refers back to them.
+function passageEndingAt(sentences, end) {
+  for (let start = 0; start <= end; start++) {
+    if (NEEDS_CONTEXT.test(sentences[start])) continue;
+    let text = sentences.slice(start, end + 1).join(" ");
+    if (!readable(text)) continue;
+    // Keep a follow-on sentence that completes the thought.
+    const next = sentences[end + 1];
+    if (next && NEEDS_CONTEXT.test(next) && readable(`${text} ${next}`)) text += ` ${next}`;
+    return text;
+  }
+  return null;
+}
+
+// The reason the song was written, then other background, at most one per paragraph.
+function stories(paragraphs) {
+  const why = [], background = [], about = [];
+  for (const { section, heading, text } of paragraphs) {
+    const origin = ORIGIN_HEADING.test(heading);
+    // Elsewhere (charts, covers), "inspired" means something else.
+    if (heading && (!origin || OFF_TOPIC_HEADING.test(section))) continue;
+    const sentences = text.split(SENTENCE_END);
+
+    let reason = null;
+    for (let i = 0; i < sentences.length && !reason; i++) {
+      if (WHY.test(sentences[i]) && !NOT_ORIGIN.test(sentences[i])) reason = passageEndingAt(sentences, i);
+    }
+    if (reason) {
+      why.push({ label: "Why it was written", text: reason, origin });
+      continue;
+    }
+    // No stated reason: tell the paragraph from its opening, as far as fits.
+    let opening = null;
+    for (let end = Math.min(sentences.length, 3) - 1; end >= 0 && !opening; end--) {
+      const candidate = sentences.slice(0, end + 1).join(" ");
+      if (!NEEDS_CONTEXT.test(candidate) && !NOT_ORIGIN.test(candidate) && readable(candidate)) opening = candidate;
+    }
+    if (!opening) continue;
+    if (origin) background.push({ label: "Behind the song", text: opening });
+    else about.push({ label: "About the song", text: opening });
+  }
+  // The introduction only repeats the background sections, so use it when they give no reason.
+  const reasons = why.some(w => w.origin) ? why.filter(w => w.origin) : why;
+  const found = [...reasons.slice(0, 3), ...background.slice(0, 2)];
+  return found.length > 1 ? found : [...found, ...about.slice(0, 1)];
+}
+
+// Returns null if the article isn't a usable song of the wanted genre.
+async function readSong(title, genrePattern) {
+  const data = await api({ action: "parse", page: title, prop: "text", redirects: 1 });
+  if (!data.parse) return null;
+  // DOMParser builds an inert document: no scripts run and no images load.
+  const doc = new DOMParser().parseFromString(data.parse.text, "text/html");
+  doc.querySelectorAll('style, script, sup, .mw-editsection, [style*="display:none"], [style*="display: none"]')
+    .forEach(node => node.remove());
+  const box = doc.querySelector("table.infobox");
+  if (!box) return null;
+
+  let artist = "", album = "";
+  const fields = {};
+  for (const row of box.querySelectorAll("tr")) {
+    const label = row.querySelector(":scope > .infobox-label");
+    const value = row.querySelector(":scope > .infobox-data");
+    if (label && value) {
+      fields[tidy(label.textContent).replace(/\(s\)|s$/g, "")] ??= cellText(value);
+      continue;
+    }
+    const header = row.querySelector(":scope > th:not(.infobox-above)");
+    if (!header) continue;
+    const text = tidy(header.textContent);
+    artist ||= text.match(/\bby (.+)/)?.[1] ?? "";
+    album ||= text.match(/\bfrom\b.*?\b(?:album|EP|soundtrack|mixtape|musical)\b,? (.+)/)?.[1] ?? "";
+  }
+  const genre = fields.Genre ?? "";
+  if (!artist || (genrePattern && !genrePattern.test(genre))) return null;
+
+  let section = "", heading = "";
+  const paragraphs = [];
+  for (const node of doc.querySelectorAll("h2, h3, p")) {
+    if (node.closest("table, figure, blockquote")) continue;
+    const text = tidy(node.textContent);
+    if (node.tagName === "H2") section = heading = text;
+    else if (node.tagName === "H3") heading = text;
+    else if (text) paragraphs.push({ section, heading, text });
+  }
+  const facts = stories(paragraphs);
+  if (!facts.length) return null;
+
+  const source = box.querySelector(".infobox-image img")?.getAttribute("src") ?? "";
+  const cover = source.startsWith("//") ? `https:${source}` : source;
+  const above = box.querySelector(".infobox-above");
+  return {
+    id: title,
+    title: tidy(above?.textContent ?? title).replace(/^["“]|["”]$/g, ""),
+    artist, album, genre,
+    released: fields.Released ?? "",
+    writer: fields.Songwriter ?? "",
+    cover: /^https:\/\/(upload|thumb)\.wikimedia\.org\//.test(cover) ? cover : "",
+    facts,
+    url: `https://en.wikipedia.org/wiki/${encodeURIComponent(title.replaceAll(" ", "_"))}`,
+  };
+}
+
+// Compares names loosely: no accents, punctuation, "the" or bracketed extras.
+const simplify = text => text.normalize("NFKD").toLowerCase()
+  .replace(/\(.*?\)|\[.*?\]/g, "").replace(/\bthe\b|&|\band\b/g, "").replace(/[^a-z0-9]/g, "");
+
+const leadArtist = artist => artist.split(/\s+(?:featuring|feat\.?|ft\.?|with|and|&)\s+|,/i)[0];
+
+async function apple(path, params) {
+  const response = await fetch(`https://itunes.apple.com/${path}?${new URLSearchParams(params)}`);
+  if (!response.ok) throw new Error(`Apple answered ${response.status}`);
+  return (await response.json()).results;
+}
+
+const toTrack = t => ({
+  id: t.trackId, title: t.trackName, artist: t.artistName, audio: t.previewUrl ?? "",
+  page: t.trackViewUrl, millis: t.trackTimeMillis, number: t.trackNumber, disc: t.discNumber,
+  albumId: t.collectionId, albumName: t.collectionName ?? "",
+  released: t.releaseDate ?? "", genre: t.primaryGenreName ?? "",
+});
+
+// Finds the Wikipedia article for one particular recording. Null if there isn't one.
+async function findStory({ title, artist }) {
+  const plain = title.replace(/\s*[([].*?[)\]]/g, "");
+  const singer = simplify(leadArtist(artist)), wanted = simplify(title);
+  const search = await api({
+    action: "query", list: "search", srlimit: 5,
+    srsearch: `"${plain.replaceAll('"', "")}" ${leadArtist(artist)} hastemplate:"Infobox song"`,
+  });
+  for (const hit of search.query.search.filter(h => simplify(h.title) === wanted).slice(0, 3)) {
+    const found = await readSong(hit.title);
+    // Many songs share a name, so the singer has to match too.
+    if (found && simplify(found.artist).includes(singer)) return found;
+  }
+  return null;
+}
+
+// Finds the official 30-second preview on Apple's free search service.
+// Returns null rather than risk playing the wrong song or a karaoke copy.
+async function findPreview({ title, artist, album }) {
+  const lead = leadArtist(artist);
+  const results = await apple("search", { term: `${lead} ${title}`, media: "music", entity: "song", limit: 25 });
+  const wanted = simplify(title), singer = simplify(lead);
+  const matches = results.filter(track =>
+    track.previewUrl && singer && simplify(track.artistName).includes(singer) && simplify(track.trackName) === wanted);
+  const original = matches.filter(t => !/karaoke|tribute|live|remix/i.test(`${t.trackName} ${t.collectionName}`));
+  // Prefer the copy on the album Wikipedia names, over compilations.
+  const match = (album && original.find(t => simplify(t.collectionName ?? "") === simplify(album)))
+    ?? original[0] ?? matches[0];
+  return match ? toTrack(match) : null;
+}
+
+// The cover and track list of the song's album. Falls back to the release the preview came from.
+async function findAlbum({ artist, album }, preview) {
+  const singer = simplify(leadArtist(artist));
+  let id = preview?.albumId;
+  // No need to search if the preview already came from that album.
+  if (album && simplify(preview?.albumName ?? "") !== simplify(album)) {
+    const results = await apple("search", { term: `${leadArtist(artist)} ${album}`, media: "music", entity: "album", limit: 25 });
+    const matches = results.filter(a =>
+      singer && simplify(a.artistName).includes(singer) && simplify(a.collectionName) === simplify(album));
+    if (matches.length) id = matches[0].collectionId;
+  }
+  if (!id) return null;
+  const [info, ...rest] = await apple("lookup", { id, entity: "song", limit: 200 });
+  if (!info) return null;
+  return {
+    name: info.collectionName,
+    artist: info.artistName,
+    year: info.releaseDate?.slice(0, 4) ?? "",
+    page: info.collectionViewUrl,
+    cover: info.artworkUrl100?.replace("100x100", "600x600") ?? "",
+    tracks: rest.filter(t => t.kind === "song").map(toTrack)
+      .sort((a, b) => a.disc - b.disc || a.number - b.number),
+  };
+}
+
+// Picks a well-known song, preferring one with an album and a real origin story.
+async function randomSong(genre, seen) {
+  const keys = Object.keys(GENRES);
+  const [, topic, pattern] = GENRES[genre] ?? GENRES[keys[Math.floor(Math.random() * keys.length)]];
+  const search = {
+    action: "query", list: "search", srlimit: 20, srsort: "incoming_links_desc",
+    srsearch: `hastemplate:"Infobox song" linksto:"${topic}"`,
+  };
+  const total = (await api(search)).query.searchinfo.totalhits;
+  const offset = Math.floor(Math.random() * Math.max(1, Math.min(total, POOL) - 20));
+  const hits = (await api({ ...search, sroffset: offset })).query.search.map(hit => hit.title);
+  hits.sort(() => Math.random() - 0.5);
+
+  let fallback = null;
+  for (const title of hits.filter(t => !seen.includes(t)).slice(0, 8)) {
+    const song = await readSong(title, pattern);
+    if (!song) continue;
+    if (song.facts[0].label === "Why it was written" && song.album) return song;
+    fallback ??= song;
+  }
+  return fallback;
+}
