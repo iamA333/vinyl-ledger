@@ -164,6 +164,35 @@
   .track { flex: 1; height: 4px; border-radius: 4px; background: var(--rule); overflow: hidden; }
   .track span { display: block; width: 0; height: 100%; background: var(--accent); }
   #time { font: 400 12px var(--sans); color: var(--muted); font-variant-numeric: tabular-nums; }
+  /* Trivia */
+  .actions { display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: 12px; margin-top: 16px; }
+  .actions button.primary { margin: 0; }
+  .quiz-open { font-size: 14px; font-weight: 600; padding: 12px 24px; color: #fff; background: var(--accent); border: 2px solid var(--accent);
+               box-shadow: 0 0 0 4px rgba(154,52,18,.18), 0 6px 16px rgba(154,52,18,.3); }
+  .quiz-open:hover { color: #fff; background: #7C2A0E; border-color: #7C2A0E; }
+  .quiz-open:disabled { opacity: .5; cursor: default; box-shadow: none; }
+
+  /* Score meter */
+  .meter { text-align: center; margin-bottom: 16px; }
+  .meter svg { display: block; width: min(100%, 280px); margin: 0 auto; }
+  .needle { transform-origin: 100px 100px; transition: transform 1.2s cubic-bezier(.3,1.5,.5,1); }
+  .points { font: 800 38px/1.1 var(--serif); margin-top: 6px; }
+  .rank { font: 600 12px var(--sans); text-transform: uppercase; letter-spacing: .2em; color: var(--accent); margin-top: 4px; }
+  .notes { display: flex; justify-content: center; gap: 12px; margin-top: 10px; font: 34px/1 var(--serif); }
+  .notes span { color: var(--rule); transition: color .3s, transform .3s; }
+  .meter.shown .notes .won { color: var(--accent); transform: translateY(-5px); }
+  dialog { width: min(92vw, 460px); max-height: 90vh; overflow-y: auto; margin: auto; padding: 24px; color: var(--ink);
+           background: var(--paper); border: 1px solid var(--rule); border-radius: 16px; }
+  /* Solid enough that the answers behind can't be read */
+  dialog::backdrop { background: rgba(28,25,23,.92); backdrop-filter: blur(8px); }
+  .quiz-head { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-bottom: 16px; }
+  dialog h2 { font: 700 20px/1.4 var(--serif); margin-bottom: 16px; }
+  .options { display: grid; gap: 8px; }
+  .options button { font-size: 13px; text-align: left; padding: 12px 14px; color: var(--ink); }
+  .options button:disabled { cursor: default; }
+  .options button.right { background: #DCFCE7; border-color: #15803D; }
+  .options button.wrong { background: #FEE2E2; border-color: #B91C1C; }
+  .verdict { min-height: 20px; font: 500 13px/1.5 var(--sans); margin: 14px 0; }
   footer { border-top: 1px solid var(--rule); padding-top: 16px; text-align: center; font: 400 12px/1.7 var(--sans); color: #6B645F; }
   @media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
 </style>
@@ -184,7 +213,10 @@
 
   <main>
     <div class="genres" id="genres" role="group" aria-label="Genre"></div>
-    <button type="button" class="primary" id="next">&#9834; Spin a New Song</button>
+    <div class="actions">
+      <button type="button" class="primary" id="next">&#9834; Spin a New Song</button>
+      <button type="button" class="quiz-open" id="quiz-open" disabled>&#127942; Play Song Trivia</button>
+    </div>
     <p id="status" role="status"></p>
 
     <div class="stage">
@@ -235,11 +267,40 @@
     </div>
     </div>
 
+    <dialog id="quiz" aria-labelledby="quiz-question">
+      <div class="quiz-head">
+        <span class="kicker" data-trivia="count"></span>
+        <form method="dialog"><button>Close</button></form>
+      </div>
+      <h2 id="quiz-question" data-trivia="question"></h2>
+      <div class="meter" data-trivia="meter" hidden>
+        <!-- The sentence above states the score, so the picture is hidden from screen readers -->
+        <div aria-hidden="true">
+          <svg viewBox="0 0 200 112">
+            <g fill="none" stroke-width="18">
+              <path stroke="#E7B4A2" d="M20 100A80 80 0 0 1 60 30.7"/>
+              <path stroke="#EBD28F" d="M60 30.7A80 80 0 0 1 140 30.7"/>
+              <path stroke="#9CC9A8" d="M140 30.7A80 80 0 0 1 180 100"/>
+            </g>
+            <path stroke="#57534E" stroke-width="2" d="M20 100H34M100 20V34M180 100H166M43.4 43.4L53.3 53.3M156.6 43.4L146.7 53.3"/>
+            <g class="needle" data-trivia="needle"><path fill="#1C1917" d="M97 100L100 30L103 100Z"/></g>
+            <circle cx="100" cy="100" r="9" fill="#1C1917"/><circle cx="100" cy="100" r="3" fill="#FAF8F5"/>
+          </svg>
+          <p class="points" data-trivia="points"></p>
+          <p class="rank" data-trivia="rank"></p>
+          <div class="notes" data-trivia="notes"></div>
+        </div>
+      </div>
+      <div class="options" data-trivia="options"></div>
+      <p class="verdict" data-trivia="verdict" role="status"></p>
+      <button type="button" data-trivia="next" hidden></button>
+    </dialog>
   </main>
 
   <footer>Facts are picked automatically and can lose context. Cover art belongs to its rights holders.<br>Album details and previews courtesy of Apple Music.</footer>
 
 <script src="songs.js"></script>
+<script src="trivia.js"></script>
 <script>
 const $ = id => document.getElementById(id);
 const make = (tag, props = {}) => Object.assign(document.createElement(tag), props);
@@ -399,6 +460,10 @@ function showFact() {
   $("genres").append(button);
 });
 $("next").addEventListener("click", () => { unlockAudio(); spin(); });
+$("quiz-open").addEventListener("click", () => {
+  player.pause();
+  startTrivia($("quiz"), quizOn.song, quizOn.album);
+});
 $("another").addEventListener("click", () => { factIndex = (factIndex + 1) % song.facts.length; showFact(); });
 $("record").addEventListener("click", toggle);
 $("play").addEventListener("click", toggle);
@@ -408,6 +473,7 @@ $("cover").addEventListener("error", () => $("cover").hidden = true);
 const player = $("audio");
 let cued = 0;      // newest song requested, so slow replies are ignored
 let onDeck = null; // id of the track on the turntable
+let quizOn = null;  // { song, album } the trivia asks about
 
 let readyHint = "";  // shown again once a slow track starts
 
@@ -464,6 +530,8 @@ async function cue(current) {
   $("apple").hidden = true;
   setReady(false, "Finding the audio…");
   clearAlbum("Looking for the album…");
+  quizOn = null;
+  $("quiz-open").disabled = true;
 
   let preview = null, failed = false;
   try {
@@ -491,7 +559,12 @@ async function cue(current) {
     console.warn(error);
     if (request === cued) clearAlbum("Couldn’t load the album. Spin again in a minute.");
   }
-  if (request === cued) prepare();
+  if (request === cued) {
+    // The quiz works without an album too; it just asks fewer questions.
+    quizOn ??= { song: current, album: null };
+    $("quiz-open").disabled = false;
+    prepare();
+  }
 }
 
 function clearAlbum(message) {
@@ -502,6 +575,7 @@ function clearAlbum(message) {
 }
 
 function renderAlbum(album, current, preview) {
+  quizOn = { song: current, album };
   $("sleeve").hidden = !album.cover;
   if (album.cover) {
     $("album-cover").src = album.cover;
