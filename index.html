@@ -361,7 +361,10 @@ const player = $("audio");
 let cued = 0;      // newest song requested, so slow replies are ignored
 let onDeck = null; // id of the track on the turntable
 
+let readyHint = "";  // shown again once a slow track starts
+
 function setReady(ready, hint) {
+  readyHint = hint;
   $("play").disabled = !ready;
   $("hint").textContent = hint;
 }
@@ -375,10 +378,7 @@ function putOn(track, cover, hint) {
   setLabel(cover);
   setReady(true, hint);
   markTrack();
-  // Phones often refuse sound that a tap didn't start directly; say what to do then.
-  player.play().catch(error => {
-    if (error.name === "NotAllowedError" && onDeck === track.id) $("hint").textContent = "Tap the record or Play to hear it.";
-  });
+  startPlayback();
 }
 
 // A fraction of a second of silence, as a WAV file.
@@ -497,20 +497,44 @@ function renderAlbum(album, current, preview) {
   markTrack();
 }
 
+// Starts the track on the deck. A failure never locks the controls: the next tap retries.
+function startPlayback() {
+  const track = onDeck;
+  if (player.error) player.load();  // fetch the file again after a failed attempt
+  player.play().catch(error => {
+    // AbortError only means a pause or a new song interrupted loading; nothing is wrong.
+    if (error.name === "AbortError" || onDeck !== track) return;
+    $("hint").textContent = error.name === "NotAllowedError"
+      ? "Tap the record or Play to hear it."
+      : `Couldn’t play this preview (${error.name}${player.error ? ` ${player.error.code}` : ""}). Tap Play to try again.`;
+  });
+}
+
 function toggle() {
   if ($("play").disabled) return;
-  if (player.paused) player.play().catch(() => setReady(false, "This preview won’t play. Spin another song."));
+  if (player.paused || player.error) startPlayback();
   else player.pause();
 }
 
-// The record turns only while sound is actually coming out.
-function reflect(playing) {
-  $("deck").classList.toggle("playing", playing);
-  $("album").classList.toggle("playing", playing);
-  $("play").textContent = playing ? "❚❚ Pause" : "▶ Play";
+// The button follows what was asked for; the record turns only while sound is coming out.
+function spinning(on) {
+  $("deck").classList.toggle("playing", on);
+  $("album").classList.toggle("playing", on);
 }
-player.addEventListener("playing", () => reflect(true));
-["pause", "ended", "waiting", "emptied"].forEach(type => player.addEventListener(type, () => reflect(false)));
+player.addEventListener("play", () => $("play").textContent = "❚❚ Pause");
+["pause", "ended", "emptied"].forEach(type => player.addEventListener(type, () => {
+  $("play").textContent = "▶ Play";
+  spinning(false);
+}));
+// Phones can take a few seconds to fetch a preview, so say that something is happening.
+player.addEventListener("waiting", () => {
+  spinning(false);
+  if (!$("play").disabled) $("hint").textContent = "Loading the preview…";
+});
+player.addEventListener("playing", () => {
+  spinning(true);
+  if (!$("play").disabled) $("hint").textContent = readyHint;
+});
 player.addEventListener("timeupdate", () => {
   $("progress").style.width = `${(player.currentTime / player.duration || 0) * 100}%`;
   $("time").textContent = `0:${String(Math.floor(player.currentTime)).padStart(2, "0")}`;
