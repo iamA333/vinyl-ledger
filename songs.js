@@ -183,6 +183,8 @@ const simplify = text => text.normalize("NFKD").toLowerCase()
 
 const leadArtist = artist => artist.split(/\s+(?:featuring|feat\.?|ft\.?|with|and|&)\s+|,/i)[0];
 
+// Don't add media=music to searches: on iPhone and iPad, Apple then redirects to the
+// Music app (a musics:// address) and the request fails. "entity" already limits results.
 async function apple(path, params) {
   const response = await fetch(`https://itunes.apple.com/${path}?${new URLSearchParams(params)}`);
   if (!response.ok) throw new Error(`Apple answered ${response.status}`);
@@ -216,7 +218,7 @@ async function findStory({ title, artist }) {
 // Returns null rather than risk playing the wrong song or a karaoke copy.
 async function findPreview({ title, artist, album }) {
   const lead = leadArtist(artist);
-  const results = await apple("search", { term: `${lead} ${title}`, media: "music", entity: "song", limit: 25 });
+  const results = await apple("search", { term: `${lead} ${title}`, entity: "song", limit: 25 });
   const wanted = simplify(title), singer = simplify(lead);
   const matches = results.filter(track =>
     track.previewUrl && singer && simplify(track.artistName).includes(singer) && simplify(track.trackName) === wanted);
@@ -233,7 +235,7 @@ async function findAlbum({ artist, album }, preview) {
   let id = preview?.albumId;
   // No need to search if the preview already came from that album.
   if (album && simplify(preview?.albumName ?? "") !== simplify(album)) {
-    const results = await apple("search", { term: `${leadArtist(artist)} ${album}`, media: "music", entity: "album", limit: 25 });
+    const results = await apple("search", { term: `${leadArtist(artist)} ${album}`, entity: "album", limit: 25 });
     const matches = results.filter(a =>
       singer && simplify(a.artistName).includes(singer) && simplify(a.collectionName) === simplify(album));
     if (matches.length) id = matches[0].collectionId;
