@@ -7,7 +7,11 @@
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Ctext y='14' font-size='15'%3E%E2%99%AA%3C/text%3E%3C/svg%3E">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Merriweather:ital,wght@0,300;0,400;1,300&family=Playfair+Display:wght@700;800&display=swap" rel="stylesheet">
+<!-- Open connections early to the services every song needs -->
+<link rel="preconnect" href="https://en.wikipedia.org" crossorigin>
+<link rel="preconnect" href="https://itunes.apple.com" crossorigin>
+<link rel="preconnect" href="https://audio-ssl.itunes.apple.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Merriweather:ital,wght@0,300;0,400;1,300&family=Playfair+Display:wght@700;800&display=swap" rel="stylesheet" media="print" onload="this.media='all'">
 <style>
   :root {
     --paper: #FAF8F5; --ink: #1C1917; --muted: #57534E; --rule: #D6D3CD;
@@ -248,6 +252,47 @@ let factIndex = 0;
 let latest = 0;
 let viewing = 0;   // newest details requested
 
+/* The next song is fetched in the background, so a spin can be instant. It is also saved,
+   so a return visit opens straight away. */
+const NEXT = "next-song";
+let ahead = null;  // { genre, job }
+let prepareTimer;
+
+function prepare() {
+  clearTimeout(prepareTimer);
+  // Wait a moment, so flicking through genres doesn't start a fetch for each one.
+  prepareTimer = setTimeout(() => {
+    const wanted = genre;
+    if (ahead?.genre === wanted || navigator.connection?.saveData) return;
+    const job = (async () => {
+      const found = await randomSong(wanted, seen);
+      if (!found) return null;
+      keep(NEXT, { genre: wanted, song: found });
+      if (found.cover) new Image().src = found.cover;
+      try {
+        const preview = await findPreview(found);
+        const album = await findAlbum(found, preview);
+        if (album?.cover) new Image().src = album.cover;
+      } catch (error) {
+        console.warn(error);  // the song is still good; audio is retried when it's shown
+      }
+      return found;
+    })().catch(error => (console.warn(error), null));
+    ahead = { genre: wanted, job };
+  }, 700);
+}
+
+// The song saved on the last visit, used once.
+function savedNext() {
+  try {
+    const entry = JSON.parse(localStorage.getItem(STORE + NEXT));
+    localStorage.removeItem(STORE + NEXT);
+    return entry && Date.now() - entry.at < 7 * DAY && entry.value.genre === genre ? entry.value.song : null;
+  } catch {
+    return null;
+  }
+}
+
 async function spin() {
   const request = ++latest;
   const name = GENRES[genre]?.[0] ?? "";
@@ -255,7 +300,9 @@ async function spin() {
   player.pause();
   document.body.classList.add("updating");
   try {
-    const found = await randomSong(genre, seen) ?? await randomSong(genre, seen);
+    const ready = ahead?.genre === genre ? ahead.job : null;
+    ahead = null;
+    const found = await ready ?? await randomSong(genre, seen) ?? await randomSong(genre, seen);
     if (request !== latest) return;
     if (!found) throw new Error("none");
     render(found);
@@ -347,6 +394,7 @@ function showFact() {
     [...$("genres").children].forEach(b => b.setAttribute("aria-pressed", b === button));
     // Choosing a genre only sets what the next spin will pick; the current song stays on.
     $("status").textContent = `${label} selected. Press “Spin a New Song” to hear one.`;
+    prepare();
   });
   $("genres").append(button);
 });
@@ -443,6 +491,7 @@ async function cue(current) {
     console.warn(error);
     if (request === cued) clearAlbum("Couldn’t load the album. Spin again in a minute.");
   }
+  if (request === cued) prepare();
 }
 
 function clearAlbum(message) {
@@ -548,7 +597,9 @@ player.addEventListener("timeupdate", () => {
 });
 
 $("date").textContent = new Date().toLocaleDateString("en-US", { weekday: "long", year: "numeric", month: "long", day: "numeric" });
-spin();
+const returning = savedNext();
+if (returning) render(returning);
+else spin();
 </script>
 </body>
 </html>

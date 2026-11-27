@@ -1,5 +1,5 @@
 // Picks a random well-known song from Wikipedia and reads its article.
-// Runs in the browser: no server, nothing stored. Text is CC BY-SA 4.0.
+// Runs in the browser with no server; results are cached on this device. Text is CC BY-SA 4.0.
 
 const API = "https://en.wikipedia.org/w/api.php";
 // Only the best-linked (so, best-known) songs of each genre are picked from.
@@ -35,12 +35,49 @@ const LIMIT = 600;
 // Keeps initials and titles ("B. B. King", "Mr. Jones") inside their sentence.
 const SENTENCE_END = /(?:(?<=[.!?])|(?<=[.!?]["”]))(?<!\b[A-Z]\.)(?<!\b(?:Mr|Ms|Dr|St|Jr|vs)\.)\s+(?=[A-Z"“])/;
 
-const cache = new Map();
 const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
 
-async function api(params) {
-  const url = `${API}?${new URLSearchParams({ ...params, format: "json", formatversion: 2, origin: "*" })}`;
-  if (cache.has(url)) return cache.get(url);
+/* ---------- Cache ---------- */
+// Change the number whenever the shape of saved data changes, so old entries are ignored.
+const STORE = "vinyl:1:";
+const DAY = 24 * 60 * 60 * 1000;
+const memory = new Map();
+
+function forgetSaved() {
+  Object.keys(localStorage).filter(key => key.startsWith(STORE)).forEach(key => localStorage.removeItem(key));
+}
+
+function keep(key, value) {
+  const entry = JSON.stringify({ at: Date.now(), value });
+  try {
+    localStorage.setItem(STORE + key, entry);
+  } catch {
+    // Storage is full or switched off: start over, and carry on without it if that fails too.
+    try { forgetSaved(); localStorage.setItem(STORE + key, entry); } catch {}
+  }
+}
+
+// Returns a saved result if it is fresh enough; otherwise produces and saves it.
+// Requests already under way are shared, so the same thing is never fetched twice at once.
+async function saved(key, days, produce) {
+  if (!memory.has(key)) {
+    const job = (async () => {
+      try {
+        const hit = JSON.parse(localStorage.getItem(STORE + key));
+        if (hit && Date.now() - hit.at < days * DAY) return hit.value;
+      } catch {}
+      const value = await produce();
+      keep(key, value);
+      return value;
+    })();
+    memory.set(key, job);
+    job.catch(() => memory.delete(key));  // failures are retried next time
+  }
+  // A copy, so callers can change what they get without changing the cache.
+  return structuredClone(await memory.get(key));
+}
+
+async function wikipedia(url) {
   for (let attempt = 0; ; attempt++) {
     const response = await fetch(url, { headers: { "Api-User-Agent": "vinyl-ledger/1.0 (local hobby app)" } });
     if (response.status === 429 && attempt < 2) {
@@ -49,11 +86,14 @@ async function api(params) {
       continue;
     }
     if (!response.ok) throw new Error(`Wikipedia answered ${response.status}`);
-    const data = await response.json();
-    if (cache.size > 100) cache.clear();
-    cache.set(url, data);
-    return data;
+    return response.json();
   }
+}
+
+function api(params) {
+  const url = `${API}?${new URLSearchParams({ ...params, format: "json", formatversion: 2, origin: "*" })}`;
+  // Searches are small and worth saving. Whole articles are not; readSong saves what it reads.
+  return params.action === "query" ? saved(`search:${url}`, 1, () => wikipedia(url)) : wikipedia(url);
 }
 
 const tidy = text => text.replace(/\s+/g, " ").trim();
@@ -123,7 +163,12 @@ function stories(paragraphs) {
 
 // Returns null if the article isn't a usable song of the wanted genre.
 async function readSong(title, genrePattern) {
-  const data = await api({ action: "parse", page: title, prop: "text", redirects: 1 });
+  const song = await saved(`song:${title}`, 7, () => parseSong(title));
+  return song && (!genrePattern || genrePattern.test(song.genre)) ? song : null;
+}
+
+async function parseSong(title) {
+  const data = await api({ action: "parse", page: title, prop: "text", redirects: 1, disablelimitreport: 1, disabletoc: 1 });
   if (!data.parse) return null;
   // DOMParser builds an inert document: no scripts run and no images load.
   const doc = new DOMParser().parseFromString(data.parse.text, "text/html");
@@ -148,7 +193,7 @@ async function readSong(title, genrePattern) {
     album ||= text.match(/\bfrom\b.*?\b(?:album|EP|soundtrack|mixtape|musical)\b,? (.+)/)?.[1] ?? "";
   }
   const genre = fields.Genre ?? "";
-  if (!artist || (genrePattern && !genrePattern.test(genre))) return null;
+  if (!artist) return null;
 
   let section = "", heading = "";
   const paragraphs = [];
@@ -185,10 +230,19 @@ const leadArtist = artist => artist.split(/\s+(?:featuring|feat\.?|ft\.?|with|an
 
 // Don't add media=music to searches: on iPhone and iPad, Apple then redirects to the
 // Music app (a musics:// address) and the request fails. "entity" already limits results.
-async function apple(path, params) {
-  const response = await fetch(`https://itunes.apple.com/${path}?${new URLSearchParams(params)}`);
-  if (!response.ok) throw new Error(`Apple answered ${response.status}`);
-  return (await response.json()).results;
+// Only these fields are used, so only these are saved.
+const APPLE_FIELDS = ["kind", "trackId", "trackName", "artistName", "previewUrl", "trackViewUrl", "trackTimeMillis",
+  "trackNumber", "discNumber", "collectionId", "collectionName", "collectionViewUrl", "artworkUrl100",
+  "releaseDate", "primaryGenreName"];
+
+function apple(path, params) {
+  const url = `https://itunes.apple.com/${path}?${new URLSearchParams(params)}`;
+  return saved(`apple:${url}`, 1, async () => {
+    const response = await fetch(url);
+    if (!response.ok) throw new Error(`Apple answered ${response.status}`);
+    return (await response.json()).results.map(result =>
+      Object.fromEntries(APPLE_FIELDS.filter(field => field in result).map(field => [field, result[field]])));
+  });
 }
 
 const toTrack = t => ({
@@ -267,12 +321,18 @@ async function randomSong(genre, seen) {
   const hits = (await api({ ...search, sroffset: offset })).query.search.map(hit => hit.title);
   hits.sort(() => Math.random() - 0.5);
 
+  // Read two articles at a time: quicker than one by one, and gentle on Wikipedia.
+  const candidates = hits.filter(t => !seen.includes(t)).slice(0, 8);
   let fallback = null;
-  for (const title of hits.filter(t => !seen.includes(t)).slice(0, 8)) {
-    const song = await readSong(title, pattern);
-    if (!song) continue;
-    if (song.facts[0].label === "Why it was written" && song.album) return song;
-    fallback ??= song;
+  for (let i = 0; i < candidates.length; i += 2) {
+    const batch = await Promise.allSettled(candidates.slice(i, i + 2).map(title => readSong(title, pattern)));
+    const songs = batch.map(result => result.value).filter(Boolean);
+    const best = songs.find(song => song.facts[0].label === "Why it was written" && song.album);
+    if (best) return best;
+    fallback ??= songs[0] ?? null;
+    // Settle for a plainer song rather than keep the listener waiting.
+    if (fallback && i >= 2) break;
+    if (!fallback && batch.every(result => result.status === "rejected")) throw batch[0].reason;
   }
   return fallback;
 }
