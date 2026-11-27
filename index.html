@@ -350,7 +350,7 @@ function showFact() {
   });
   $("genres").append(button);
 });
-$("next").addEventListener("click", spin);
+$("next").addEventListener("click", () => { unlockAudio(); spin(); });
 $("another").addEventListener("click", () => { factIndex = (factIndex + 1) % song.facts.length; showFact(); });
 $("record").addEventListener("click", toggle);
 $("play").addEventListener("click", toggle);
@@ -375,7 +375,19 @@ function putOn(track, cover, hint) {
   setLabel(cover);
   setReady(true, hint);
   markTrack();
-  // Browsers block sound until you have clicked something on the page.
+  // Phones often refuse sound that a tap didn't start directly; say what to do then.
+  player.play().catch(error => {
+    if (error.name === "NotAllowedError" && onDeck === track.id) $("hint").textContent = "Tap the record or Play to hear it.";
+  });
+}
+
+// A fraction of a second of silence, as a WAV file.
+const SILENCE = "data:audio/wav;base64,UklGRiYAAABXQVZFZm10IBAAAAABAAEAQB8AAIA+AAACABAAZGF0YQIAAAAAAA==";
+
+// Phones only let an audio player start sound if it was first used during a tap. The next
+// song arrives seconds after the tap, so use the player now to keep that permission.
+function unlockAudio() {
+  if (!player.getAttribute("src")) player.src = SILENCE;
   player.play().catch(() => {});
 }
 
