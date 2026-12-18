@@ -308,7 +308,9 @@ const $ = id => document.getElementById(id);
 const make = (tag, props = {}) => Object.assign(document.createElement(tag), props);
 
 /* ---------- Songs ---------- */
-const seen = [];
+// Songs shown lately, kept between visits so a reload doesn't bring the same ones back.
+const SEEN = STORE + "seen";
+const seen = (() => { try { return JSON.parse(localStorage.getItem(SEEN)) ?? []; } catch { return []; } })();
 let genre = "";
 let language = "english";
 // The choices a spin picks by, so a song fetched ahead is only used for the same ones.
@@ -388,6 +390,7 @@ async function spin() {
 function render(found) {
   seen.push(found.id);
   if (seen.length > 50) seen.shift();
+  try { localStorage.setItem(SEEN, JSON.stringify(seen)); } catch {}
   viewing++;
   showSong(found);
   setLabel(found.cover);

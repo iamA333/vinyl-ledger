@@ -19,13 +19,16 @@ const GENRES = {
   folk: ["Folk", "Folk music", /folk/i],
 };
 
-// key: [label, Wikipedia category its songs are filed under]
+// key: [label, Wikipedia categories its songs are filed under, either one will do]
+// English has none: Wikipedia files only non-English songs by language, so English songs are
+// found by genre, leaving out songs filed under the other languages.
 const LANGUAGES = {
-  english: ["English", "English-language songs"],
-  hindi: ["Hindi", "Hindi-language songs"],
-  tamil: ["Tamil", "Tamil-language songs"],
-  malayalam: ["Malayalam", "Malayalam-language songs"],
+  english: ["English", []],
+  hindi: ["Hindi", ["Hindi-language songs", "Hindi film songs"]],
+  tamil: ["Tamil", ["Tamil-language songs", "Tamil film songs"]],
+  malayalam: ["Malayalam", ["Malayalam-language songs", "Malayalam film songs"]],
 };
+const OTHER_LANGUAGES = Object.values(LANGUAGES).flatMap(([, categories]) => categories);
 
 const ORIGIN_HEADING = /background|writing|written|composition|inspiration|origin|conception|creation|development|history/i;
 const OFF_TOPIC_HEADING = /reception|chart|cover|legacy|video|live|usage|media|accolade/i;
@@ -316,25 +319,32 @@ async function findAlbum({ artist, album }, preview) {
   };
 }
 
+const pickOne = list => list[Math.floor(Math.random() * list.length)];
+
 // Picks a well-known song, preferring one with an album and a real origin story.
-// With a language and no genre, any song in that language will do.
+// With no language, each spin picks one; with a language and no genre, any song in it will do.
 async function randomSong(genre, language, seen) {
-  const keys = Object.keys(GENRES);
-  const category = LANGUAGES[language]?.[1];
-  const [, topic, pattern] = GENRES[genre] ?? (category ? [] : GENRES[keys[Math.floor(Math.random() * keys.length)]]);
+  const categories = (LANGUAGES[language] ?? LANGUAGES[pickOne(Object.keys(LANGUAGES))])[1];
+  // English (no categories of its own) always goes by genre: a random one if none is chosen.
+  const [, topic, pattern] = GENRES[genre] ?? (categories.length ? [] : GENRES[pickOne(Object.keys(GENRES))]);
+  const terms = ['hastemplate:"Infobox song"'];
+  if (topic) terms.push(`linksto:"${topic}"`);
+  // A bar between categories means either one.
+  if (categories.length) terms.push(`incategory:"${categories.join("|")}"`);
+  else terms.push(...OTHER_LANGUAGES.map(category => `-incategory:"${category}"`));
   const search = {
-    action: "query", list: "search", srlimit: 20, srsort: "incoming_links_desc",
-    srsearch: ['hastemplate:"Infobox song"', topic && `linksto:"${topic}"`, category && `incategory:"${category}"`]
-      .filter(Boolean).join(" "),
+    action: "query", list: "search", srlimit: 40, srsort: "incoming_links_desc", srsearch: terms.join(" "),
   };
   const total = (await api(search)).query.searchinfo.totalhits;
   if (!total) return null;
-  const offset = Math.floor(Math.random() * Math.max(1, Math.min(total, POOL) - 20));
+  const offset = Math.floor(Math.random() * Math.max(1, Math.min(total, POOL) - 40));
   const hits = (await api({ ...search, sroffset: offset })).query.search.map(hit => hit.title);
   hits.sort(() => Math.random() - 0.5);
 
   // Read two articles at a time: quicker than one by one, and gentle on Wikipedia.
-  const candidates = hits.filter(t => !seen.includes(t)).slice(0, 8);
+  const unseen = hits.filter(t => !seen.includes(t));
+  // A small pool can run out; then a repeat beats no song at all.
+  const candidates = (unseen.length ? unseen : hits).slice(0, 8);
   let fallback = null;
   for (let i = 0; i < candidates.length; i += 2) {
     const batch = await Promise.allSettled(candidates.slice(i, i + 2).map(title => readSong(title, pattern)));
