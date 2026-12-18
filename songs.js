@@ -339,27 +339,31 @@ async function randomSong(genre, language, seen) {
     return songFrom(`linksto:"${topic}" ${others}`, seen, pattern);
   }
   // The language's own song lists (a bar means either one), then, if none of those will do,
-  // any song article that mentions the language and says it is sung in it.
+  // song articles about the language, most relevant first, that say they are sung in it.
+  // Sorting those by fame instead would put big hits that only mention it in passing first.
+  const others = OTHER_LANGUAGES.filter(category => !categories.includes(category))
+    .map(category => `-incategory:"${category}"`).join(" ");
   return await songFrom(`incategory:"${categories.join("|")}"`, seen)
-    ?? await songFrom(`"${name}"`, seen, null, spoken);
+    ?? await songFrom(`"${name}" ${others}`, seen, null, spoken, true);
 }
 
 // A song from a Wikipedia search among song articles, or null if none will do.
-async function songFrom(terms, seen, pattern, spoken) {
+async function songFrom(terms, seen, pattern, spoken, byRelevance = false) {
   const search = {
-    action: "query", list: "search", srlimit: 40, srsort: "incoming_links_desc",
-    srsearch: `hastemplate:"Infobox song" ${terms}`,
+    action: "query", list: "search", srlimit: 40, srsearch: `hastemplate:"Infobox song" ${terms}`,
+    ...(byRelevance ? {} : { srsort: "incoming_links_desc" }),
   };
   const total = (await api(search)).query.searchinfo.totalhits;
   if (!total) return null;
-  const offset = Math.floor(Math.random() * Math.max(1, Math.min(total, POOL) - 40));
+  // By relevance, only the top of the list is close enough to the topic.
+  const offset = Math.floor(Math.random() * Math.max(1, Math.min(total, byRelevance ? 60 : POOL) - 40));
   const hits = (await api({ ...search, sroffset: offset })).query.search.map(hit => hit.title);
   hits.sort(() => Math.random() - 0.5);
 
   // Read two articles at a time: quicker than one by one, and gentle on Wikipedia.
   const unseen = hits.filter(t => !seen.includes(t));
   // A small pool can run out; then a repeat beats no song at all.
-  const candidates = (unseen.length ? unseen : hits).slice(0, 8);
+  const candidates = (unseen.length ? unseen : hits).slice(0, spoken ? 12 : 8);
   let fallback = null;
   for (let i = 0; i < candidates.length; i += 2) {
     const batch = await Promise.allSettled(candidates.slice(i, i + 2).map(title => readSong(title, pattern, spoken)));
