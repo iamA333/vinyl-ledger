@@ -51,7 +51,7 @@ const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
 
 /* ---------- Cache ---------- */
 // Change the number whenever the shape of saved data changes, so old entries are ignored.
-const STORE = "vinyl:2:";
+const STORE = "vinyl:3:";
 const DAY = 24 * 60 * 60 * 1000;
 const memory = new Map();
 
@@ -173,6 +173,16 @@ function stories(paragraphs) {
   return found.length > 1 ? found : [...found, ...about.slice(0, 1)];
 }
 
+// As many whole sentences from the start of a paragraph as fit, or null if too little.
+function openingLines(text) {
+  let lines = "";
+  for (const sentence of text.split(SENTENCE_END)) {
+    if ((lines + sentence).length > LIMIT) break;
+    lines = `${lines} ${sentence}`.trim();
+  }
+  return lines.length >= 40 ? lines : null;
+}
+
 // Returns null if the article isn't a usable song of the wanted genre and language.
 // The language is checked against the infobox, or the opening paragraph if the infobox doesn't say.
 async function readSong(title, genrePattern, languagePattern) {
@@ -220,8 +230,15 @@ async function parseSong(title) {
     else if (node.tagName === "H3") heading = text;
     else if (text) paragraphs.push({ section, heading, text });
   }
-  const facts = stories(paragraphs);
-  if (!facts.length) return null;
+  let facts = stories(paragraphs), short = false;
+  // Short articles may have no passage that reads well on its own. Their opening lines
+  // still say what the song is; they are used only where songs are scarce (see songFrom).
+  if (!facts.length) {
+    const opening = openingLines(paragraphs.find(p => !p.heading)?.text ?? "");
+    if (!opening) return null;
+    facts = [{ label: "About the song", text: opening }];
+    short = true;
+  }
 
   const source = box.querySelector(".infobox-image img")?.getAttribute("src") ?? "";
   const cover = source.startsWith("//") ? `https:${source}` : source;
@@ -235,7 +252,7 @@ async function parseSong(title) {
     released: fields.Released ?? "",
     writer: fields.Songwriter ?? "",
     cover: /^https:\/\/(upload|thumb)\.wikimedia\.org\//.test(cover) ? cover : "",
-    facts,
+    facts, short,
     url: `https://en.wikipedia.org/wiki/${encodeURIComponent(title.replaceAll(" ", "_"))}`,
   };
 }
@@ -338,17 +355,19 @@ async function randomSong(genre, language, seen) {
     const others = OTHER_LANGUAGES.map(category => `-incategory:"${category}"`).join(" ");
     return songFrom(`linksto:"${topic}" ${others}`, seen, pattern);
   }
-  // The language's own song lists (a bar means either one), then, if none of those will do,
-  // song articles about the language, most relevant first, that say they are sung in it.
-  // Sorting those by fame instead would put big hits that only mention it in passing first.
-  const others = OTHER_LANGUAGES.filter(category => !categories.includes(category))
-    .map(category => `-incategory:"${category}"`).join(" ");
-  return await songFrom(`incategory:"${categories.join("|")}"`, seen)
-    ?? await songFrom(`"${name}" ${others}`, seen, null, spoken, true);
+  // The language's own song lists, then song articles about the language, most relevant
+  // first, that say they are sung in it. Sorting those by fame instead would put big hits that
+  // only mention it in passing first. Songs filed under other languages stay in: a Malayalam
+  // song can come from a Tamil film. Songs are scarce here, so short articles will do.
+  for (const category of [...categories].sort(() => Math.random() - 0.5)) {
+    const found = await songFrom(`incategory:"${category}"`, seen, null, null, { short: true });
+    if (found) return found;
+  }
+  return songFrom(`"${name}"`, seen, null, spoken, { short: true, byRelevance: true });
 }
 
 // A song from a Wikipedia search among song articles, or null if none will do.
-async function songFrom(terms, seen, pattern, spoken, byRelevance = false) {
+async function songFrom(terms, seen, pattern, spoken, { short = false, byRelevance = false } = {}) {
   const search = {
     action: "query", list: "search", srlimit: 40, srsearch: `hastemplate:"Infobox song" ${terms}`,
     ...(byRelevance ? {} : { srsort: "incoming_links_desc" }),
@@ -363,11 +382,11 @@ async function songFrom(terms, seen, pattern, spoken, byRelevance = false) {
   // Read two articles at a time: quicker than one by one, and gentle on Wikipedia.
   const unseen = hits.filter(t => !seen.includes(t));
   // A small pool can run out; then a repeat beats no song at all.
-  const candidates = (unseen.length ? unseen : hits).slice(0, spoken ? 12 : 8);
+  const candidates = (unseen.length ? unseen : hits).slice(0, short ? 12 : 8);
   let fallback = null;
   for (let i = 0; i < candidates.length; i += 2) {
     const batch = await Promise.allSettled(candidates.slice(i, i + 2).map(title => readSong(title, pattern, spoken)));
-    const songs = batch.map(result => result.value).filter(Boolean);
+    const songs = batch.map(result => result.value).filter(song => song && (short || !song.short));
     const best = songs.find(song => song.facts[0].label === "Why it was written" && song.album);
     if (best) return best;
     fallback ??= songs[0] ?? null;
