@@ -19,6 +19,13 @@ const GENRES = {
   folk: ["Folk", "Folk music", /folk/i],
 };
 
+// key: [label, Wikipedia category its songs are filed under]
+const LANGUAGES = {
+  hindi: ["Hindi", "Hindi-language songs"],
+  tamil: ["Tamil", "Tamil-language songs"],
+  malayalam: ["Malayalam", "Malayalam-language songs"],
+};
+
 const ORIGIN_HEADING = /background|writing|written|composition|inspiration|origin|conception|creation|development|history/i;
 const OFF_TOPIC_HEADING = /reception|chart|cover|legacy|video|live|usage|media|accolade/i;
 // Phrases that say where a song came from.
@@ -309,14 +316,18 @@ async function findAlbum({ artist, album }, preview) {
 }
 
 // Picks a well-known song, preferring one with an album and a real origin story.
-async function randomSong(genre, seen) {
+// With a language and no genre, any song in that language will do.
+async function randomSong(genre, language, seen) {
   const keys = Object.keys(GENRES);
-  const [, topic, pattern] = GENRES[genre] ?? GENRES[keys[Math.floor(Math.random() * keys.length)]];
+  const category = LANGUAGES[language]?.[1];
+  const [, topic, pattern] = GENRES[genre] ?? (category ? [] : GENRES[keys[Math.floor(Math.random() * keys.length)]]);
   const search = {
     action: "query", list: "search", srlimit: 20, srsort: "incoming_links_desc",
-    srsearch: `hastemplate:"Infobox song" linksto:"${topic}"`,
+    srsearch: ['hastemplate:"Infobox song"', topic && `linksto:"${topic}"`, category && `incategory:"${category}"`]
+      .filter(Boolean).join(" "),
   };
   const total = (await api(search)).query.searchinfo.totalhits;
+  if (!total) return null;
   const offset = Math.floor(Math.random() * Math.max(1, Math.min(total, POOL) - 20));
   const hits = (await api({ ...search, sroffset: offset })).query.search.map(hit => hit.title);
   hits.sort(() => Math.random() - 0.5);

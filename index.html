@@ -66,6 +66,7 @@
            border-radius: 8px; padding: 7px 12px; cursor: pointer; transition: background-color .15s, border-color .15s, color .15s; }
   button:hover { color: #111; border-color: #111; }
   :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .genres + .genres { margin-top: 8px; }
   .genres { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; }
   .genres button { border-radius: 999px; }
   .genres button[aria-pressed="true"] { background: var(--ink); border-color: var(--ink); color: var(--paper); }
@@ -213,6 +214,7 @@
 
   <main>
     <div class="genres" id="genres" role="group" aria-label="Genre"></div>
+    <div class="genres" id="languages" role="group" aria-label="Language"></div>
     <div class="actions">
       <button type="button" class="primary" id="next">&#9834; Spin a New Song</button>
       <button type="button" class="quiz-open" id="quiz-open" disabled>&#127942; Play Song Trivia</button>
@@ -308,6 +310,9 @@ const make = (tag, props = {}) => Object.assign(document.createElement(tag), pro
 /* ---------- Songs ---------- */
 const seen = [];
 let genre = "";
+let language = "";
+// The choices a spin picks by, so a song fetched ahead is only used for the same ones.
+const choice = () => `${genre}|${language}`;
 let song = null;
 let factIndex = 0;
 let latest = 0;
@@ -316,19 +321,19 @@ let viewing = 0;   // newest details requested
 /* The next song is fetched in the background, so a spin can be instant. It is also saved,
    so a return visit opens straight away. */
 const NEXT = "next-song";
-let ahead = null;  // { genre, job }
+let ahead = null;  // { choice, job }
 let prepareTimer;
 
 function prepare() {
   clearTimeout(prepareTimer);
   // Wait a moment, so flicking through genres doesn't start a fetch for each one.
   prepareTimer = setTimeout(() => {
-    const wanted = genre;
-    if (ahead?.genre === wanted || navigator.connection?.saveData) return;
+    const wanted = choice(), [wantedGenre, wantedLanguage] = [genre, language];
+    if (ahead?.choice === wanted || navigator.connection?.saveData) return;
     const job = (async () => {
-      const found = await randomSong(wanted, seen);
+      const found = await randomSong(wantedGenre, wantedLanguage, seen);
       if (!found) return null;
-      keep(NEXT, { genre: wanted, song: found });
+      keep(NEXT, { choice: wanted, song: found });
       if (found.cover) new Image().src = found.cover;
       try {
         const preview = await findPreview(found);
@@ -339,7 +344,7 @@ function prepare() {
       }
       return found;
     })().catch(error => (console.warn(error), null));
-    ahead = { genre: wanted, job };
+    ahead = { choice: wanted, job };
   }, 700);
 }
 
@@ -348,7 +353,7 @@ function savedNext() {
   try {
     const entry = JSON.parse(localStorage.getItem(STORE + NEXT));
     localStorage.removeItem(STORE + NEXT);
-    return entry && Date.now() - entry.at < 7 * DAY && entry.value.genre === genre ? entry.value.song : null;
+    return entry && Date.now() - entry.at < 7 * DAY && entry.value.choice === choice() ? entry.value.song : null;
   } catch {
     return null;
   }
@@ -356,14 +361,14 @@ function savedNext() {
 
 async function spin() {
   const request = ++latest;
-  const name = GENRES[genre]?.[0] ?? "";
+  const name = [LANGUAGES[language]?.[0], GENRES[genre]?.[0]].filter(Boolean).join(" ");
   $("status").textContent = `Digging through the ${name} crates…`.replace("  ", " ");
   player.pause();
   document.body.classList.add("updating");
   try {
-    const ready = ahead?.genre === genre ? ahead.job : null;
+    const ready = ahead?.choice === choice() ? ahead.job : null;
     ahead = null;
-    const found = await ready ?? await randomSong(genre, seen) ?? await randomSong(genre, seen);
+    const found = await ready ?? await randomSong(genre, language, seen) ?? await randomSong(genre, language, seen);
     if (request !== latest) return;
     if (!found) throw new Error("none");
     render(found);
@@ -372,7 +377,9 @@ async function spin() {
     if (request !== latest) return;
     console.warn(error);
     $("status").textContent = error.message === "none"
-      ? "No song turned up that time. Spin again."
+      ? (genre && language
+        ? "No song turned up for that genre and language. Spin again, or pick “Any genre”."
+        : "No song turned up that time. Spin again.")
       : "Couldn’t reach Wikipedia. Check your connection and try again in a minute.";
   }
   document.body.classList.remove("updating");
@@ -447,18 +454,22 @@ function showFact() {
   $("fact").textContent = song.facts[factIndex].text;
 }
 
-[["", "Any genre"], ...Object.entries(GENRES).map(([key, [label]]) => [key, label])].forEach(([key, label]) => {
-  const button = make("button", { type: "button", textContent: label });
-  button.setAttribute("aria-pressed", key === genre);
-  button.addEventListener("click", () => {
-    genre = key;
-    [...$("genres").children].forEach(b => b.setAttribute("aria-pressed", b === button));
-    // Choosing a genre only sets what the next spin will pick; the current song stays on.
-    $("status").textContent = `${label} selected. Press “Spin a New Song” to hear one.`;
-    prepare();
+// A row of pill buttons; picking one only sets what the next spin will pick, the current song stays on.
+function pillRow(row, anyLabel, options, pick) {
+  [["", anyLabel], ...Object.entries(options).map(([key, [label]]) => [key, label])].forEach(([key, label]) => {
+    const button = make("button", { type: "button", textContent: label });
+    button.setAttribute("aria-pressed", key === "");
+    button.addEventListener("click", () => {
+      pick(key);
+      [...$(row).children].forEach(b => b.setAttribute("aria-pressed", b === button));
+      $("status").textContent = `${label} selected. Press “Spin a New Song” to hear one.`;
+      prepare();
+    });
+    $(row).append(button);
   });
-  $("genres").append(button);
-});
+}
+pillRow("genres", "Any genre", GENRES, key => genre = key);
+pillRow("languages", "Any language", LANGUAGES, key => language = key);
 $("next").addEventListener("click", () => { unlockAudio(); spin(); });
 $("quiz-open").addEventListener("click", () => {
   player.pause();
