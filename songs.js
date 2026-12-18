@@ -21,6 +21,7 @@ const GENRES = {
 
 // key: [label, Wikipedia category its songs are filed under]
 const LANGUAGES = {
+  english: ["English", "English-language songs"],
   hindi: ["Hindi", "Hindi-language songs"],
   tamil: ["Tamil", "Tamil-language songs"],
   malayalam: ["Malayalam", "Malayalam-language songs"],

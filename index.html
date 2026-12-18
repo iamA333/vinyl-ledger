@@ -310,7 +310,7 @@ const make = (tag, props = {}) => Object.assign(document.createElement(tag), pro
 /* ---------- Songs ---------- */
 const seen = [];
 let genre = "";
-let language = "";
+let language = "english";
 // The choices a spin picks by, so a song fetched ahead is only used for the same ones.
 const choice = () => `${genre}|${language}`;
 let song = null;
@@ -455,10 +455,10 @@ function showFact() {
 }
 
 // A row of pill buttons; picking one only sets what the next spin will pick, the current song stays on.
-function pillRow(row, anyLabel, options, pick) {
+function pillRow(row, anyLabel, options, current, pick) {
   [["", anyLabel], ...Object.entries(options).map(([key, [label]]) => [key, label])].forEach(([key, label]) => {
     const button = make("button", { type: "button", textContent: label });
-    button.setAttribute("aria-pressed", key === "");
+    button.setAttribute("aria-pressed", key === current);
     button.addEventListener("click", () => {
       pick(key);
       [...$(row).children].forEach(b => b.setAttribute("aria-pressed", b === button));
@@ -468,8 +468,8 @@ function pillRow(row, anyLabel, options, pick) {
     $(row).append(button);
   });
 }
-pillRow("genres", "Any genre", GENRES, key => genre = key);
-pillRow("languages", "Any language", LANGUAGES, key => language = key);
+pillRow("genres", "Any genre", GENRES, genre, key => genre = key);
+pillRow("languages", "Any language", LANGUAGES, language, key => language = key);
 $("next").addEventListener("click", () => { unlockAudio(); spin(); });
 $("quiz-open").addEventListener("click", () => {
   player.pause();
