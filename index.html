@@ -70,6 +70,9 @@
   .genres { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; }
   .genres button { border-radius: 999px; }
   .genres button[aria-pressed="true"] { background: var(--ink); border-color: var(--ink); color: var(--paper); }
+  .genres button:disabled { opacity: .35; cursor: not-allowed; }
+  .genres button:disabled:hover { color: var(--muted); border-color: var(--rule); }
+  .genres button[aria-pressed="true"]:disabled:hover { color: var(--paper); border-color: var(--ink); }
   button.primary { display: block; margin: 16px auto 0; background: var(--ink); border-color: var(--ink); color: var(--paper); font-size: 14px; padding: 12px 24px; }
   button.primary:hover { background: #332E2A; color: var(--paper); }
   #status { font: 400 13px var(--sans); color: var(--muted); text-align: center; margin-top: 16px; }
@@ -363,7 +366,7 @@ function savedNext() {
 
 async function spin() {
   const request = ++latest;
-  const name = [LANGUAGES[language]?.[0], GENRES[genre]?.[0]].filter(Boolean).join(" ");
+  const name = [LANGUAGES[language]?.[0], genresApply() ? GENRES[genre]?.[0] : ""].filter(Boolean).join(" ");
   $("status").textContent = `Digging through the ${name} crates…`.replace("  ", " ");
   player.pause();
   document.body.classList.add("updating");
@@ -379,9 +382,7 @@ async function spin() {
     if (request !== latest) return;
     console.warn(error);
     $("status").textContent = error.message === "none"
-      ? (genre && language
-        ? "No song turned up for that genre and language. Spin again, or pick “Any genre”."
-        : "No song turned up that time. Spin again.")
+      ? "No song turned up that time. Spin again."
       : "Couldn’t reach Wikipedia. Check your connection and try again in a minute.";
   }
   document.body.classList.remove("updating");
@@ -465,14 +466,26 @@ function pillRow(row, anyLabel, options, current, pick) {
     button.addEventListener("click", () => {
       pick(key);
       [...$(row).children].forEach(b => b.setAttribute("aria-pressed", b === button));
-      $("status").textContent = `${label} selected. Press “Spin a New Song” to hear one.`;
+      $("status").textContent = `${label} selected. Press “Spin a New Song” to hear one.`
+        + (row === "languages" && !genresApply() ? " Genres are for English songs only." : "");
       prepare();
     });
     $(row).append(button);
   });
 }
 pillRow("genres", "Any genre", GENRES, genre, key => genre = key);
-pillRow("languages", "Any language", LANGUAGES, language, key => language = key);
+pillRow("languages", "Any language", LANGUAGES, language, key => { language = key; showGenres(); });
+
+// Genres are only for English songs; with another language picked they are switched off.
+function genresApply() {
+  return !LANGUAGES[language]?.[1].length;
+}
+function showGenres() {
+  const on = genresApply();
+  [...$("genres").children].forEach(button => button.disabled = !on);
+  $("genres").title = on ? "" : "Genres are for English songs only";
+}
+showGenres();
 $("next").addEventListener("click", () => { unlockAudio(); spin(); });
 $("quiz-open").addEventListener("click", () => {
   player.pause();

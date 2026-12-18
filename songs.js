@@ -19,14 +19,15 @@ const GENRES = {
   folk: ["Folk", "Folk music", /folk/i],
 };
 
-// key: [label, Wikipedia categories its songs are filed under, either one will do]
+// key: [label, Wikipedia categories its songs are filed under (either one will do),
+//       pattern the song's stated language must match]
 // English has none: Wikipedia files only non-English songs by language, so English songs are
-// found by genre, leaving out songs filed under the other languages.
+// found by genre, leaving out songs filed under the other languages. Genres apply only to English.
 const LANGUAGES = {
-  english: ["English", []],
-  hindi: ["Hindi", ["Hindi-language songs", "Hindi film songs"]],
-  tamil: ["Tamil", ["Tamil-language songs", "Tamil film songs"]],
-  malayalam: ["Malayalam", ["Malayalam-language songs", "Malayalam film songs"]],
+  english: ["English", [], null],
+  hindi: ["Hindi", ["Hindi-language songs", "Hindi film songs"], /\bhindi\b/i],
+  tamil: ["Tamil", ["Tamil-language songs", "Tamil film songs"], /\btamil\b/i],
+  malayalam: ["Malayalam", ["Malayalam-language songs", "Malayalam film songs"], /\bmalayalam\b/i],
 };
 const OTHER_LANGUAGES = Object.values(LANGUAGES).flatMap(([, categories]) => categories);
 
@@ -50,7 +51,7 @@ const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
 
 /* ---------- Cache ---------- */
 // Change the number whenever the shape of saved data changes, so old entries are ignored.
-const STORE = "vinyl:1:";
+const STORE = "vinyl:2:";
 const DAY = 24 * 60 * 60 * 1000;
 const memory = new Map();
 
@@ -172,10 +173,12 @@ function stories(paragraphs) {
   return found.length > 1 ? found : [...found, ...about.slice(0, 1)];
 }
 
-// Returns null if the article isn't a usable song of the wanted genre.
-async function readSong(title, genrePattern) {
+// Returns null if the article isn't a usable song of the wanted genre and language.
+// The language is checked against the infobox, or the opening paragraph if the infobox doesn't say.
+async function readSong(title, genrePattern, languagePattern) {
   const song = await saved(`song:${title}`, 7, () => parseSong(title));
-  return song && (!genrePattern || genrePattern.test(song.genre)) ? song : null;
+  return song && (!genrePattern || genrePattern.test(song.genre))
+    && (!languagePattern || languagePattern.test(song.language || song.lead)) ? song : null;
 }
 
 async function parseSong(title) {
@@ -201,9 +204,11 @@ async function parseSong(title) {
     if (!header) continue;
     const text = tidy(header.textContent);
     artist ||= text.match(/\bby (.+)/)?.[1] ?? "";
-    album ||= text.match(/\bfrom\b.*?\b(?:album|EP|soundtrack|mixtape|musical)\b,? (.+)/)?.[1] ?? "";
+    album ||= text.match(/\bfrom\b.*?\b(?:album|EP|soundtrack|mixtape|musical|film)\b,? (.+)/)?.[1] ?? "";
   }
   const genre = fields.Genre ?? "";
+  // Film songs sometimes name the singer or composer instead of an artist.
+  artist ||= fields.Singer ?? fields.Composer ?? "";
   if (!artist) return null;
 
   let section = "", heading = "";
@@ -225,6 +230,8 @@ async function parseSong(title) {
     id: title,
     title: tidy(above?.textContent ?? title).replace(/^["“]|["”]$/g, ""),
     artist, album, genre,
+    language: fields.Language ?? "",
+    lead: paragraphs.find(p => !p.heading)?.text.slice(0, 400) ?? "",
     released: fields.Released ?? "",
     writer: fields.Songwriter ?? "",
     cover: /^https:\/\/(upload|thumb)\.wikimedia\.org\//.test(cover) ? cover : "",
@@ -322,18 +329,26 @@ async function findAlbum({ artist, album }, preview) {
 const pickOne = list => list[Math.floor(Math.random() * list.length)];
 
 // Picks a well-known song, preferring one with an album and a real origin story.
-// With no language, each spin picks one; with a language and no genre, any song in it will do.
+// With no language, each spin picks one. Genres apply only to English.
 async function randomSong(genre, language, seen) {
-  const categories = (LANGUAGES[language] ?? LANGUAGES[pickOne(Object.keys(LANGUAGES))])[1];
-  // English (no categories of its own) always goes by genre: a random one if none is chosen.
-  const [, topic, pattern] = GENRES[genre] ?? (categories.length ? [] : GENRES[pickOne(Object.keys(GENRES))]);
-  const terms = ['hastemplate:"Infobox song"'];
-  if (topic) terms.push(`linksto:"${topic}"`);
-  // A bar between categories means either one.
-  if (categories.length) terms.push(`incategory:"${categories.join("|")}"`);
-  else terms.push(...OTHER_LANGUAGES.map(category => `-incategory:"${category}"`));
+  const [name, categories, spoken] = LANGUAGES[language] ?? LANGUAGES[pickOne(Object.keys(LANGUAGES))];
+  if (!categories.length) {
+    // English: by genre, a random one if none is chosen, leaving out the other languages.
+    const [, topic, pattern] = GENRES[genre] ?? GENRES[pickOne(Object.keys(GENRES))];
+    const others = OTHER_LANGUAGES.map(category => `-incategory:"${category}"`).join(" ");
+    return songFrom(`linksto:"${topic}" ${others}`, seen, pattern);
+  }
+  // The language's own song lists (a bar means either one), then, if none of those will do,
+  // any song article that mentions the language and says it is sung in it.
+  return await songFrom(`incategory:"${categories.join("|")}"`, seen)
+    ?? await songFrom(`"${name}"`, seen, null, spoken);
+}
+
+// A song from a Wikipedia search among song articles, or null if none will do.
+async function songFrom(terms, seen, pattern, spoken) {
   const search = {
-    action: "query", list: "search", srlimit: 40, srsort: "incoming_links_desc", srsearch: terms.join(" "),
+    action: "query", list: "search", srlimit: 40, srsort: "incoming_links_desc",
+    srsearch: `hastemplate:"Infobox song" ${terms}`,
   };
   const total = (await api(search)).query.searchinfo.totalhits;
   if (!total) return null;
@@ -347,7 +362,7 @@ async function randomSong(genre, language, seen) {
   const candidates = (unseen.length ? unseen : hits).slice(0, 8);
   let fallback = null;
   for (let i = 0; i < candidates.length; i += 2) {
-    const batch = await Promise.allSettled(candidates.slice(i, i + 2).map(title => readSong(title, pattern)));
+    const batch = await Promise.allSettled(candidates.slice(i, i + 2).map(title => readSong(title, pattern, spoken)));
     const songs = batch.map(result => result.value).filter(Boolean);
     const best = songs.find(song => song.facts[0].label === "Why it was written" && song.album);
     if (best) return best;
